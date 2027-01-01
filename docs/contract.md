@@ -3,7 +3,7 @@
 Browser game, no build step. Plain scripts on `globalThis`, loaded in this order with relative paths:
 `maps/maps.js`, `src/engine.js`, `src/ages/gadir.js`, `london.js`, `cape.js`, `src/ui.js`.
 
-**Loop:** pick 1 of 4 real towns on a map, survive 10 turns with 3 actions each, see what really happened, take 1 of 3 lessons to the next age. Difficulty 1 to 5 follows wins and losses.
+**Loop:** read the map, scout two of four real towns, settle in one, survive 10 turns with 3 actions each, see what really happened, take 1 of 3 lessons to the next age. Difficulty 1 to 5 follows wins and losses.
 
 ## Engine (`globalThis.Engine`, `src/engine.js`)
 A run is plain JSON. Every function returns a new run and never changes the old one.
@@ -11,6 +11,9 @@ A run is plain JSON. Every function returns a new run and never changes the old 
 | Call | Use |
 |---|---|
 | `newRun(seed, level=3)` | phase `choose`, age 0 |
+| `trips(run)`, `scout(run, siteId)` | two scouting trips per age, in phase `choose` or `camp`; kept through a retry |
+| `known(run, siteId)` | false: show only name, today, line. True: also `why`, `risk`, `siteBars`, `likely` |
+| `likely(run, siteId)` | names of its two most frequent threats |
 | `chooseSite(run, siteId)` | in phase `choose` or `camp`; then phase `turn` |
 | `view(run)` | `people food water wealth defence shelter goodwill need cap income{food,water,wealth} turn turns left actions year` |
 | `forecast(run)` | visible threats: `{id name warn tests power resist turnsAway boon}`. Index 0 hits at the end of this turn. Held if `resist >= power` |
@@ -46,7 +49,7 @@ Points and lines besides the site ids:
 - **Effects** (`gives` on works and lessons): `defence shelter cap tradeFood lead`, `income{food water wealth goodwill}`, `yield{food water trade defend parley}`, `guard{threatId}`, `start{people wealth goodwill stores}` (lessons only).
 - **Threats:** `tests` one of `defence shelter goodwill food water wealth`; `power` 3 to 9 (grows over the turns); `hit` in people % plus units; `uses` what is used up when a store test is met. Or `boon: true` with `gives`.
 - `sites[].threats` are weights. `fixed: [{turn, id, sites?}]` puts a historic event on its real date; the year of a turn is `years.from + (turn - 1) * years.step`.
-- **Text:** plain, short sentences for a player on a phone. British spelling. No dashes as punctuation, no exclamation marks, no emoji. People who already lived there are neighbours with their own interests, never obstacles.
+- **Text:** `line` is what you can tell from the ship, so it describes the place and leaves the catch to `risk`. Plain, short sentences for a player on a phone. British spelling. No dashes as punctuation, no exclamation marks, no emoji. People who already lived there are neighbours with their own interests, never obstacles.
 
 ## Checks
 `node --test` and `node tools/balance.js <age> 150`. Targets for the sensible bot at level 3: 55 to 85% per site, average 65 to 78%; random under 15%; the historic site never the worst; level 5 clearly below level 1.

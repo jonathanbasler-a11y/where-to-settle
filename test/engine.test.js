@@ -20,6 +20,17 @@ test('same seed, same run; runs are never changed in place', () => {
   assert.notDeepEqual(E.chooseSite(E.newRun(1), 'gadir').queue, E.chooseSite(E.newRun(2), 'gadir').queue);
 });
 
+test('scouting: two trips per age, kept on retry, fresh in the next age', () => {
+  const a = E.newRun(3); assert.equal(E.trips(a), 2); assert.equal(E.known(a, 'gadir'), false);
+  let r = E.scout(E.scout(a, 'gadir'), 'spal');
+  assert.equal(E.trips(a), 2); assert.equal(E.trips(r), 0); assert.ok(E.known(r, 'gadir')); assert.equal(E.scout(r, 'asta'), r);
+  assert.equal(E.trips(E.scout(E.scout(a, 'gadir'), 'gadir')), 1);
+  assert.equal(E.chooseSite(r, 'asta').phase, 'turn'); // settling unscouted is allowed
+  const again = E.onFall(die(r), 'retry'); assert.equal(E.trips(again), 0); assert.ok(E.known(again, 'spal')); assert.ok(E.known(again, 'onoba'));
+  assert.equal(E.trips(E.finishAge(win(r))), 2);
+  assert.deepEqual(E.likely(a, 'onoba')[0], 'Quarrel with the town');
+});
+
 test('actions: three per turn, twice each at most, works cost wealth', () => {
   let r = E.chooseSite(E.newRun(5), 'onoba');
   assert.equal(r.left, 3);

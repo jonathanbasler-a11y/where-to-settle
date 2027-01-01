@@ -3,7 +3,7 @@
 (function (root) {
   'use strict';
 
-  const TURNS = 10, CAMP_TURNS = 4, MAX_LEVEL = 5;
+  const TURNS = 10, CAMP_TURNS = 4, MAX_LEVEL = 5, TRIPS = 2;
   const STATS = ['food', 'water', 'wealth', 'defence', 'goodwill', 'shelter'];
   const ACTIONS = ['food', 'water', 'trade', 'build', 'defend', 'parley'];
   const CAMP_ACTIONS = ['food', 'water', 'defend'];
@@ -27,7 +27,7 @@
   const ages = () => root.AGES || [];
   const ageOf = r => ages()[r.age];
   const siteOf = r => r.site && ageOf(r).sites.find(s => s.id === r.site);
-  const copy = r => ({ ...r, works: [...r.works], used: { ...r.used }, lessons: [...r.lessons], history: [...r.history], fell: [...r.fell] });
+  const copy = r => ({ ...r, works: [...r.works], used: { ...r.used }, lessons: [...r.lessons], history: [...r.history], fell: [...r.fell], scouted: [...r.scouted] });
 
   function rand(r) { // mulberry32, state lives in the run
     r.rng = (r.rng + 0x6D2B79F5) | 0;
@@ -269,8 +269,24 @@
     return {
       v: 1, seed: seed | 0, rng: seed | 0, age: 0, level: level || 3, phase: 'choose', mode: 'town', site: null, retryUsed: false,
       people: 40, food: 0, water: 0, wealth: 0, goodwill: 0, watch: 0, brace: 0, works: [], used: {}, left: 0, turn: 1, queue: [],
-      lessons: [], history: [], fell: [], carry: { people: 40, wealth: 5, stores: 0 }, score: 0, peak: 0, report: null, result: null, ending: null,
+      lessons: [], history: [], fell: [], scouted: [], carry: { people: 40, wealth: 5, stores: 0 }, score: 0, peak: 0, report: null, result: null, ending: null,
     };
+  }
+
+  // --- scouting: two trips per age, kept through a retry --------------------
+  const trips = r => TRIPS - r.scouted.length;
+  /** Scouted, or lived there and lost it. Otherwise hide why, risk, bars and likely threats. */
+  const known = (r, id) => r.scouted.includes(id) || r.fell.includes(id);
+  function scout(r0, id) {
+    if (!['choose', 'camp'].includes(r0.phase) || trips(r0) < 1 || known(r0, id) || !ageOf(r0).sites.some(s => s.id === id)) return r0;
+    const r = copy(r0);
+    r.scouted.push(id);
+    return r;
+  }
+  /** Names of the two threats a site meets most often. */
+  function likely(r, id) {
+    const a = ageOf(r), s = a.sites.find(x => x.id === id);
+    return Object.entries(s.threats).filter(([k]) => !a.threats[k].boon).sort((x, y) => y[1] - x[1]).slice(0, 2).map(([k]) => a.threats[k].name);
   }
 
   /** Settle. In phase 'choose' it founds a town, in 'camp' an emergency settlement. */
@@ -318,7 +334,7 @@
       strong: { people: 48, wealth: 7, stores: 1 }, narrow: { people: 40, wealth: 5, stores: 0 },
       rebuilt: { people: 36, wealth: 4, stores: 0 }, moved: { people: 26, wealth: 2, stores: -1 },
     }[r.result];
-    Object.assign(r, { age: r.age + 1, site: null, mode: 'town', retryUsed: false, fell: [], works: [], phase: 'choose', result: null, report: null });
+    Object.assign(r, { age: r.age + 1, site: null, mode: 'town', retryUsed: false, fell: [], scouted: [], works: [], phase: 'choose', result: null, report: null });
     return r;
   }
 
@@ -333,7 +349,7 @@
 
   const api = {
     RULES, TURNS, CAMP_TURNS, MAX_LEVEL, STATS, ACTIONS, CAMP_ACTIONS, MANY_HANDS, STRONG,
-    newRun, chooseSite, act, can, gain, works, view, forecast, resist,
+    TRIPS, trips, known, scout, likely, newRun, chooseSite, act, can, gain, works, view, forecast, resist,
     endTurn: r => r.phase === 'turn' ? endRaw(copy(r)) : r,
     onFall, fallOptions, earnsLesson, finishAge, siteBars, ageOf, siteOf,
     raw: { copy, act: actRaw, end: endRaw },
