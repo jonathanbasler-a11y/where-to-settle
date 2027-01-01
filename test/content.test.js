@@ -1,39 +1,43 @@
 // Every age file must fit docs/contract.md.
 const test = require('node:test'), assert = require('node:assert/strict'), fs = require('fs'), path = require('path');
 const E = require('../src/engine.js');
-require('../src/ages/gadir.js'); require('../src/ages/london.js'); require('../src/ages/cape.js'); require('../maps/maps.js');
+require('../src/ages/gadir.js'); require('../maps/maps.js');
 const root = path.join(__dirname, '..');
 const len = (s, max, what) => { assert.equal(typeof s, 'string', what); assert.ok(s.length > 1 && s.length <= max, `${what}: ${s.length} of ${max} characters: ${s}`); assert.ok(!/—|!/.test(s), `${what}: no dashes or exclamation marks: ${s}`); };
-const GIVES = { defence: 1, shelter: 1, cap: 1, tradeFood: 1, lead: 1, income: ['food', 'water', 'wealth', 'goodwill'], yield: ['food', 'water', 'trade', 'defend', 'parley'], guard: null, start: ['people', 'wealth', 'goodwill', 'stores'] };
-
-test('three ages in order', () => assert.deepEqual(AGES.map(a => a.id), ['gadir', 'london', 'cape']));
+const has = (o, keys, what) => { for (const k in o) assert.ok(keys.includes(k), `${what}: unknown ${k}`); };
+const GOODS = ['food', 'water', 'goods', 'neighbours', 'patience', 'families', 'stability'], KINDS = ['water', 'field', 'fish', 'ore', 'market', 'elders', 'watch', 'ship', 'build'];
+const GIVES = { guard: 1, shelter: 1, cap: 1, lead: 1, income: ['food', 'water', 'goods', 'neighbours'], yield: [...KINDS, 'patience'], room: KINDS, start: ['families', 'goods', 'neighbours'] };
+const gives = (g, what) => { has(g, Object.keys(GIVES), what); for (const k in g) if (GIVES[k] !== 1) has(g[k], GIVES[k], what + ' ' + k); };
 
 for (const a of AGES) test(`age ${a.id}`, () => {
-  const gives = (g, what) => { for (const k in g) { assert.ok(k in GIVES, `${what}: unknown effect ${k}`); if (GIVES[k] && GIVES[k] !== 1) for (const j in g[k]) assert.ok(GIVES[k].includes(j), `${what}: ${k}.${j}`); if (k === 'guard') for (const j in g[k]) assert.ok(a.threats[j], `${what}: guard ${j}`); } };
-  len(a.title, 28, 'title'); len(a.brief, 230, 'brief'); len(a.who, 40, 'who'); assert.ok(Number.isInteger(a.years.from) && a.years.step > 0);
-  assert.ok(MAPS[a.map] && MAPS[a.map].pts[a.ship]);
+  len(a.title, 28, 'title'); len(a.brief, 230, 'brief'); len(a.who, 40, 'who'); len(a.sponsor, 14, 'sponsor');
   for (const f of [a.map, a.map + '_today']) assert.ok(fs.existsSync(`${root}/maps/${f}.jpg`), f);
-  for (const l of a.labels) { assert.ok(MAPS[a.map].pts[l.at], 'label ' + l.at); len(l.name, 22, 'label'); if (l.sub) len(l.sub, 24, 'label sub'); }
+  for (const l of a.labels) assert.ok(MAPS[a.map].pts[l.at], 'label ' + l.at);
+  assert.deepEqual(a.missions.map(m => m.tier), [1, 2, 3]);
+  for (const m of a.missions) { len(m.name, 24, m.id); len(m.text, 130, m.id); assert.ok(m.patience >= 6 && m.patience <= 16 && m.reward >= 1); }
+  for (const k in a.advisors) { len(a.advisors[k].name, 14, k); len(a.advisors[k].role, 24, k); }
   assert.equal(a.sites.length, 4); assert.ok(a.sites.some(s => s.real));
   for (const s of a.sites) {
-    len(s.name, 14, 'site name'); len(s.today, 30, 'today'); len(s.line, 80, s.id + ' line'); len(s.risk, 75, s.id + ' risk'); len(s.fate, 175, s.id + ' fate');
-    assert.equal(s.why.length, 2); s.why.forEach(w => len(w, 36, s.id + ' why'));
-    assert.ok(MAPS[a.map].pts[s.id], s.id + ' pin'); assert.ok(MAPS[s.close].pts.town, s.close); assert.ok(fs.existsSync(`${root}/maps/${s.close}.jpg`));
-    for (const k of ['food', 'water', 'trade']) assert.ok(s.yield[k] >= 1 && s.yield[k] <= 7, `${s.id} yield ${k}`);
-    for (const k of ['defence', 'shelter', 'goodwill']) assert.ok(s.base[k] >= 0 && s.base[k] <= 8);
-    const ids = Object.keys(s.threats); ids.forEach(t => assert.ok(a.threats[t], t));
-    assert.ok(ids.some(t => a.threats[t].boon), s.id + ' needs a good event'); assert.ok(ids.filter(t => !a.threats[t].boon).length >= 3);
-    assert.ok(E.works({ ...E.chooseSite({ ...E.newRun(1), age: AGES.indexOf(a) }, s.id) }).length >= 5, s.id + ' needs 5 works');
-    for (const v of Object.values(E.siteBars(s))) assert.ok(v >= 1 && v <= 5);
+    len(s.name, 14, 'site'); len(s.today, 32, 'today'); len(s.line, 80, s.id + ' line'); len(s.fate, 175, s.id + ' fate'); assert.ok([1, 2, 3].includes(s.hard));
+    assert.equal(s.views.length, 2); assert.notEqual(s.views[0].who, s.views[1].who); for (const v of s.views) { assert.ok(a.advisors[v.who]); len(v.says, 100, s.id + ' view'); }
+    assert.ok(MAPS[a.map].pts[s.id]); assert.ok(fs.existsSync(`${root}/maps/${s.close}.jpg`)); assert.ok(fs.existsSync(`${root}/maps/${s.board}.jpg`));
+    const kinds = s.spots.map(p => p.kind); for (const k of ['water', 'fish', 'elders', 'watch', 'ship', 'build']) assert.ok(kinds.includes(k), s.id + ' has no ' + k);
+    for (const p of s.spots) { assert.ok(KINDS.includes(p.kind)); len(p.name, 16, p.id); assert.ok(p.room >= 1 && p.room <= 3); assert.ok(MAPS[s.board].pts[p.id], `${s.board} ${p.id}`); has(p.gives, [...GOODS, 'guard', 'shelter'], p.id); }
+    assert.deepEqual(Object.keys(MAPS[s.board].pts).sort(), s.spots.map(p => p.id).sort(), 'board points and spots match');
+    const pts = s.spots.map(p => MAPS[s.board].pts[p.id]); // far enough apart to tap on a phone
+    pts.forEach((p, i) => pts.slice(i + 1).forEach((q, j) => assert.ok(Math.hypot((p[0] - q[0]) * 4.6, (p[1] - q[1]) * 3.85) >= 44, `${s.id}: ${s.spots[i].id} and ${s.spots[i + 1 + j].id} are too close`)));
+    const ids = Object.keys(s.threats); ids.forEach(t => assert.ok(a.threats[t], t)); assert.ok(ids.some(t => a.threats[t].boon)); assert.ok(ids.filter(t => !a.threats[t].boon).length >= 3);
+    assert.ok(a.works.filter(w => !w.sites || w.sites.includes(s.id)).length >= 5);
   }
   for (const [id, t] of Object.entries(a.threats)) {
-    len(t.name, 30, id); len(t.warn, 80, id + ' warn'); len(t.held, 90, id + ' held');
-    if (t.boon) assert.ok(Object.keys(t.gives).length); else { assert.ok(E.STATS.includes(t.tests), id); assert.ok(t.power >= 3 && t.power <= 9); len(t.fail, 90, id + ' fail'); assert.ok(t.hit.people); }
+    len(t.name, 30, id); len(t.warn, 80, id); len(t.held, 90, id);
+    if (t.boon) has(t.gives, GOODS, id); else { assert.ok(['guard', 'shelter', 'neighbours', 'food', 'water'].includes(t.tests)); len(t.fail, 90, id); has(t.hit, GOODS, id); assert.ok(t.hit.families); }
   }
-  for (const f of a.fixed || []) assert.ok(a.threats[f.id] && f.turn >= 2 && f.turn <= 10);
-  for (const w of a.works) { len(w.name, 22, w.id); len(w.note, 48, w.id); assert.ok(w.cost >= 2 && w.cost <= 8); gives(w.gives, w.id); (w.sites || []).forEach(x => assert.ok(a.sites.some(s => s.id === x))); }
+  for (const w of a.works) { len(w.name, 22, w.id); len(w.note, 48, w.id); assert.ok(w.cost >= 2 && w.cost <= 5); gives(w.gives, w.id); }
+  assert.ok(a.dilemmas.length >= 6);
+  for (const d of a.dilemmas) { len(d.title, 26, d.id); len(d.text, 150, d.id); len(d.fact, 130, d.id); for (const k of ['a', 'b']) { len(d[k].label, 24, d.id); has(d[k].gives, GOODS, d.id); } }
   assert.equal(a.lessons.length, 3); for (const l of a.lessons) { len(l.name, 26, l.id); len(l.note, 75, l.id); gives(l.gives, l.id); }
-  const v = a.reveal; len(v.title, 32, 'reveal title'); len(v.text, 260, 'reveal text'); len(v.already, 170, 'already'); assert.ok(v.points.length >= 2 && v.points.length <= 4); v.points.forEach(p => len(p, 120, 'point'));
-  for (const s of v.shots) { assert.ok(MAPS[s.close]); len(s.caption, 95, 'caption'); for (const m of s.marks) { assert.ok(MAPS[s.close].lines[m.line], m.line); len(m.text, 28, 'mark'); assert.ok(['sea', 'warm', 'light'].includes(m.tone)); } }
-  assert.ok(v.sources.length >= 2); for (const s of v.sources) { len(s.t, 80, 'source'); assert.match(s.u, /^https:\/\//); }
+  const v = a.reveal; len(v.title, 32, 'reveal'); len(v.text, 260, 'reveal'); len(v.already, 170, 'already'); v.points.forEach(p => len(p, 120, 'point'));
+  for (const s of v.shots) { len(s.caption, 95, 'caption'); for (const m of s.marks) assert.ok(MAPS[s.close].lines[m.line], m.line); }
+  assert.ok(v.sources.length >= 2); for (const s of v.sources) assert.match(s.u, /^https:\/\//);
 });

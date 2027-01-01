@@ -3,31 +3,24 @@
 (function (root) {
   'use strict';
 
-  const TURNS = 10, CAMP_TURNS = 4, MAX_LEVEL = 5, TRIPS = 2;
-  const STATS = ['food', 'water', 'wealth', 'defence', 'goodwill', 'shelter'];
-  const ACTIONS = ['food', 'water', 'trade', 'build', 'defend', 'parley'];
-  const CAMP_ACTIONS = ['food', 'water', 'defend'];
-  const LEVEL = { // index 0 is level 1
-    power: [0.6, 0.8, 1, 1.22, 1.45],
-    stores: [5, 3, 0, -1, -2],
-    lead: [2, 2, 1, 1, 1],
-    eats: [9, 8.2, 7.5, 7, 6.5], // one food and one water feed this many people
-  };
+  const TRIPS = 2, CAMP_TURNS = 4, START = 4, MOST = 7;
   const RULES = {
-    least: 15,        // with fewer people the town is given up
-    early: 0.7, slope: 0.16, // threat power grows with the turn
-    growth: 0.09, hunger: 6, thirst: 7, hit: 1.9,
+    goal: 25,          // stability that settles the town
+    cap: 9,            // food and water a town can store
+    friends: 8,        // neighbours from here on help stability
+    dilemmas: [3, 6, 9, 12],
+    arrivals: [8, 17], // a new family joins when stability first reaches these
+    send: 2, thanks: 3, // goods per shipment, patience gained
+    grow: 2,           // threats get 1 stronger every so many turns
   };
-  const MOST = { goodwill: 9, food: 12, water: 12, wealth: 12, defence: 14, shelter: 11 }; // no threat is impossible to meet
-  const MANY_HANDS = 60;     // from this many people on, one more action per turn
-  const PER_ACTION = 2;      // the same action at most twice per turn
-  const STRONG = 45;         // people at the end of an age for a strong win
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const LIMIT = { neighbours: 8, food: 9, water: 9, guard: 12, shelter: 9 }; // no threat is impossible to meet
 
   const ages = () => root.AGES || [];
   const ageOf = r => ages()[r.age];
   const siteOf = r => r.site && ageOf(r).sites.find(s => s.id === r.site);
-  const copy = r => ({ ...r, works: [...r.works], used: { ...r.used }, lessons: [...r.lessons], history: [...r.history], fell: [...r.fell], scouted: [...r.scouted] });
+  const missionOf = r => ageOf(r).missions.find(m => m.id === r.mission);
+  const copy = r => ({ ...r, works: [...r.works], place: { ...r.place }, plan: [...r.plan], seen: [...r.seen], lessons: [...r.lessons], history: [...r.history], fell: [...r.fell], scouted: [...r.scouted] });
 
   function rand(r) { // mulberry32, state lives in the run
     r.rng = (r.rng + 0x6D2B79F5) | 0;
@@ -36,246 +29,282 @@
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   }
 
-  const needOf = r => Math.ceil(r.people / LEVEL.eats[r.level - 1]);
-
-  // --- effects: works and lessons share one shape -------------------------
-  function effects(r) {
-    const a = ageOf(r);
-    return [...r.works.map(id => a.works.find(w => w.id === id).gives), ...r.lessons.map(l => l.gives)];
-  }
+  // --- effects: works and lessons share one shape --------------------------
   function total(r, key, sub) {
     let n = 0;
-    for (const g of effects(r)) {
-      const v = sub ? g[key] && g[key][sub] : g[key];
-      if (v) n += v;
-    }
+    const add = g => { const v = sub ? g[key] && g[key][sub] : g[key]; if (v) n += v; };
+    for (const id of r.works) add(ageOf(r).works.find(w => w.id === id).gives);
+    for (const l of r.lessons) add(l.gives);
     return n;
   }
 
-  /** Everything a screen needs to show about the current town. */
-  function view(r) {
-    const s = siteOf(r);
-    if (!s) return null;
-    const need = needOf(r), camp = r.mode === 'camp';
-    return {
-      people: r.people, food: r.food, water: r.water, wealth: r.wealth, goodwill: r.goodwill,
-      defence: s.base.defence + total(r, 'defence') + r.watch,
-      shelter: s.base.shelter + total(r, 'shelter') + r.brace,
-      need, cap: 14 + total(r, 'cap'),
-      income: { food: (s.income.food || 0) + total(r, 'income', 'food'), water: (s.income.water || 0) + total(r, 'income', 'water'), wealth: (s.income.wealth || 0) + total(r, 'income', 'wealth') },
-      turns: camp ? CAMP_TURNS : TURNS, turn: r.turn, left: r.left,
-      actions: 3 + (!camp && r.people >= MANY_HANDS ? 1 : 0),
-      year: ageOf(r).years.from + (r.turn - 1) * ageOf(r).years.step,
-    };
+  // --- placing families ------------------------------------------------------
+  const camp = r => r.mode === 'camp';
+  const placed = r => Object.values(r.place).reduce((a, b) => a + b, 0);
+  const idle = r => r.families - placed(r);
+  /** Goods not yet promised to a building or a ship this turn. */
+  const spare = r => r.goods - r.plan.reduce((n, id) => n + ageOf(r).works.find(w => w.id === id).cost, 0) - (countKind(r, 'ship') * RULES.send);
+  function countKind(r, kind) {
+    return siteOf(r).spots.reduce((n, s) => n + (s.kind === kind ? r.place[s.id] || 0 : 0), 0);
   }
 
-  /** What one action would give now, e.g. {food: 5}. */
-  function gain(r, action) {
-    const s = siteOf(r);
-    const y = k => (s.yield[k] || 0) + total(r, 'yield', k);
-    if (action === 'food') return { food: y('food') };
-    if (action === 'water') return { water: y('water') };
-    if (action === 'trade') {
-      const w = y('trade'), f = total(r, 'tradeFood');
-      const g = { wealth: r.goodwill <= 2 ? Math.ceil(w / 2) : w };
-      if (f) g.food = f;
-      return g;
+  /** The spots of the town with room, yield for one family, and who is there. */
+  function spots(r) {
+    return siteOf(r).spots.filter(s => !camp(r) || ['water', 'field', 'fish', 'watch'].includes(s.kind)).map(s => {
+      const room = s.room + total(r, 'room', s.kind), here = r.place[s.id] || 0;
+      const gives = { ...s.gives };
+      if (s.kind === 'ship') gives.patience = missionOf(r).thanks + total(r, 'yield', 'patience');
+      for (const k in gives) if (k !== 'patience') gives[k] += total(r, 'yield', s.kind);
+      return { ...s, room, here, gives, open: can(r, s.id) };
+    });
+  }
+
+  /** {ok} or {ok: false, why}: may one more family go here? */
+  function can(r, id, work) {
+    const no = why => ({ ok: false, why });
+    const s = siteOf(r) && siteOf(r).spots.find(x => x.id === id);
+    if (r.phase !== 'turn' || !s) return no('Not now.');
+    if (r.dilemma) return no('Decide first.');
+    if (camp(r) && !['water', 'field', 'fish', 'watch'].includes(s.kind)) return no('Not in an emergency settlement.');
+    if ((r.place[id] || 0) >= s.room + total(r, 'room', s.kind)) return no('No more room here.');
+    if (s.friendly && r.neighbours < s.friendly) return no('The neighbours must trust you more (' + s.friendly + ').');
+    if (s.kind === 'ship' && spare(r) < RULES.send) return no('You need ' + RULES.send + ' goods to send.');
+    if (s.kind === 'build') {
+      const list = works(r).filter(w => !w.built && !w.planned);
+      if (!list.length) return no('Everything is built.');
+      const w = work && list.find(x => x.id === work);
+      if (work ? !w || !w.affordable : !list.some(x => x.affordable)) return no('Not enough goods.');
     }
-    if (action === 'defend') return { defence: 2 + total(r, 'yield', 'defend'), shelter: 1 };
-    if (action === 'parley') return r.wealth > 0 ? { goodwill: 3 + total(r, 'yield', 'parley'), wealth: -1 } : { goodwill: 1 };
-    return {};
+    if (idle(r) < 1) return no('Every family has a task.');
+    return { ok: true };
   }
 
   function works(r) {
     return ageOf(r).works.filter(w => !w.sites || w.sites.includes(r.site))
-      .map(w => ({ ...w, built: r.works.includes(w.id), affordable: r.wealth >= w.cost }));
+      .map(w => ({ ...w, built: r.works.includes(w.id), planned: r.plan.includes(w.id), affordable: spare(r) >= w.cost }));
   }
 
-  /** {ok} or {ok:false, why} */
-  function can(r, action, arg) {
-    const no = why => ({ ok: false, why });
-    if (r.phase !== 'turn') return no('Not now.');
-    if (!(r.mode === 'camp' ? CAMP_ACTIONS : ACTIONS).includes(action)) return no('Not possible in an emergency settlement.');
-    if (r.left < 1) return no('No actions left this turn.');
-    if ((r.used[action] || 0) >= PER_ACTION) return no('Only twice per turn.');
-    if (action === 'build') {
-      const list = works(r).filter(w => !w.built);
-      if (!list.length) return no('Everything is built.');
-      if (arg) {
-        const w = list.find(x => x.id === arg);
-        if (!w) return no('Already built.');
-        if (!w.affordable) return no('Costs ' + w.cost + ' wealth.');
-      } else if (!list.some(w => w.affordable)) return no('Not enough wealth.');
-    }
-    if (action === 'parley' && r.goodwill >= 10) return no('Relations are as good as they get.');
-    return { ok: true };
+  function putRaw(r, id, work) {
+    r.place[id] = (r.place[id] || 0) + 1;
+    if (work) r.plan.push(work);
+    return r;
   }
-
-  function actRaw(r, action, arg) {
-    const cap = 14 + total(r, 'cap');
-    if (action === 'build') {
-      r.wealth -= ageOf(r).works.find(w => w.id === arg).cost;
-      r.works.push(arg);
-    } else {
-      const g = gain(r, action);
-      if (g.food) r.food = Math.min(cap, r.food + g.food);
-      if (g.water) r.water = Math.min(cap, r.water + g.water);
-      if (g.wealth) r.wealth = Math.max(0, r.wealth + g.wealth);
-      if (g.goodwill) r.goodwill = clamp(r.goodwill + g.goodwill, 0, 10);
-      if (g.defence) r.watch += g.defence;
-      if (g.shelter) r.brace += g.shelter;
-    }
-    r.used[action] = (r.used[action] || 0) + 1;
-    r.left--;
+  function put(r, id, work) {
+    const s = siteOf(r) && siteOf(r).spots.find(x => x.id === id);
+    if (!can(r, id, work).ok || (s.kind === 'build') !== !!work) return r;
+    return putRaw(copy(r), id, work);
+  }
+  function take(r0, id) {
+    if (r0.phase !== 'turn' || !r0.place[id]) return r0;
+    const r = copy(r0);
+    if (!--r.place[id]) delete r.place[id];
+    if (siteOf(r).spots.find(s => s.id === id).kind === 'build') r.plan.pop();
     return r;
   }
 
-  function act(r, action, arg) {
-    return can(r, action, arg).ok ? actRaw(copy(r), action, arg) : r;
-  }
-
-  // --- threats -------------------------------------------------------------
-  function makeQueue(r, turns, soft) {
-    const a = ageOf(r), s = siteOf(r), q = [];
-    const mult = LEVEL.power[r.level - 1] * soft;
-    let last = null;
-    for (let t = 1; t <= turns; t++) {
-      const fix = soft === 1 && (a.fixed || []).find(f => f.turn === t && (!f.sites || f.sites.includes(s.id)));
-      let id = fix && fix.id;
-      if (!id) {
-        const pool = Object.entries(s.threats).filter(([k]) => k !== last && (t > 1 || a.threats[k].boon));
-        let n = rand(r) * pool.reduce((m, p) => m + p[1], 0);
-        for (const [k, w] of pool) { id = k; n -= w; if (n <= 0) break; }
-      }
-      last = id;
-      const th = a.threats[id];
-      const item = { id };
-      if (!th.boon) item.power = clamp(Math.round(th.power * (RULES.early + RULES.slope * t) * mult + rand(r) * 1.4 - 0.7), 1, MOST[th.tests]);
-      q.push(item);
-    }
-    return q;
-  }
-
-  /** The threats the player may see now: this turn's first. */
-  function forecast(r) {
-    const a = ageOf(r), n = LEVEL.lead[r.level - 1] + total(r, 'lead');
-    return r.queue.slice(r.turn - 1, r.turn - 1 + n).map((q, i) => {
-      const th = a.threats[q.id];
-      return { ...th, id: q.id, power: q.power, turnsAway: i, resist: th.boon ? null : resist(r, q.id) };
-    });
-  }
-  function resist(r, id) {
-    const th = ageOf(r).threats[id], v = view(r);
-    return v[th.tests] + total(r, 'guard', id);
-  }
-
-  // --- end of turn -----------------------------------------------------------
-  function endRaw(r) {
-    const a = ageOf(r), q = r.queue[r.turn - 1], th = a.threats[q.id];
-    const before = { people: r.people, food: r.food, water: r.water, wealth: r.wealth, goodwill: r.goodwill };
-    const rep = { turn: r.turn, id: q.id, power: q.power };
-    const cap = 14 + total(r, 'cap');
-
-    if (th.boon) {
-      rep.outcome = 'boon';
-      for (const k in th.gives) r[k] = k === 'goodwill' ? clamp(r[k] + th.gives[k], 0, 10) : Math.max(0, r[k] + th.gives[k]);
-    } else {
-      rep.resist = resist(r, q.id);
-      const short = q.power - rep.resist;
-      if (short <= 0) {
-        rep.outcome = 'held';
-        if (th.uses) for (const k in th.uses) r[k] = Math.max(0, r[k] - th.uses[k]);
-      } else {
-        rep.outcome = 'hit';
-        const f = 0.35 + 0.65 * Math.min(1, short / q.power);
-        for (const k in th.hit) {
-          const d = k === 'people' ? Math.ceil(r.people * th.hit.people / 100 * f * RULES.hit) : Math.ceil(th.hit[k] * f);
-          r[k] = Math.max(0, r[k] - d);
-        }
-        rep.lost = Math.max(0, before.people - r.people);
-      }
-    }
-
-    const v = view(r);
-    r.food = Math.min(cap, r.food + v.income.food);
-    r.water = Math.min(cap, r.water + v.income.water);
-    r.wealth = Math.max(0, r.wealth + v.income.wealth);
-
-    const need = needOf(r);
-    const noFood = Math.max(0, need - r.food), noWater = Math.max(0, need - r.water);
-    r.food = Math.max(0, r.food - need);
-    r.water = Math.max(0, r.water - need);
-    rep.need = need;
-    rep.starved = Math.min(r.people, noFood * RULES.hunger);
-    rep.thirst = Math.min(r.people - rep.starved, noWater * RULES.thirst);
-    r.people -= rep.starved + rep.thirst;
-    rep.born = 0;
-    if (r.people > 0 && !noFood && !noWater) {
-      rep.born = Math.round(r.people * RULES.growth + Math.min(4, r.food) * 0.6 + (r.goodwill >= 6 ? 2 : 0));
-      r.people += rep.born;
-    }
+  // --- what a screen shows -----------------------------------------------------
+  /** Guard and shelter as they stand with the families placed now. */
+  function strength(r) {
     const s = siteOf(r);
-    r.goodwill = clamp(r.goodwill - (s.strain || 0) + total(r, 'income', 'goodwill'), 0, 10);
-    r.watch = Math.max(0, Math.floor(r.watch / 2));
-    r.brace = 0;
-    if (r.people < RULES.least) r.people = 0; // the last ones leave
-    rep.people = r.people;
-    r.report = rep;
-    r.peak = Math.max(r.peak, r.people);
+    let guard = s.base.guard + total(r, 'guard'), shelter = s.base.shelter + total(r, 'shelter');
+    for (const id of r.plan) { const g = ageOf(r).works.find(w => w.id === id).gives; guard += g.guard || 0; shelter += g.shelter || 0; }
+    for (const p of s.spots) if (p.kind === 'watch') { guard += (r.place[p.id] || 0) * p.gives.guard; shelter += (r.place[p.id] || 0) * (p.gives.shelter || 0); }
+    return { guard, shelter };
+  }
+  function view(r) {
+    if (!siteOf(r)) return null;
+    const y = ageOf(r).years;
+    return {
+      families: r.families, idle: idle(r), food: r.food, water: r.water, goods: r.goods, spare: spare(r), neighbours: r.neighbours,
+      stability: r.stability, goal: RULES.goal, patience: r.patience, patienceMax: camp(r) ? 0 : missionOf(r).patience, ...strength(r),
+      cap: RULES.cap + total(r, 'cap'), turn: r.turn, campTurns: CAMP_TURNS, year: y.from + (r.turn - 1) * y.step,
+    };
+  }
 
-    if (r.people <= 0) return fall(r);
-    if (r.turn >= (r.mode === 'camp' ? CAMP_TURNS : TURNS)) return survive(r);
+  // --- threats -----------------------------------------------------------------
+  function nextThreat(r, t) {
+    const a = ageOf(r), s = siteOf(r), last = r.queue.length ? r.queue[r.queue.length - 1].id : null;
+    const pool = Object.entries(s.threats).filter(([k]) => k !== last && (t > 1 || a.threats[k].boon));
+    let n = rand(r) * pool.reduce((m, p) => m + p[1], 0), id;
+    for (const [k, w] of pool) { id = k; n -= w; if (n <= 0) break; }
+    const th = a.threats[id];
+    if (th.boon) return { id };
+    const step = th.tests === 'neighbours' ? 5 : RULES.grow;
+    const power = th.power + Math.floor((t - 1) / step) + (camp(r) ? -1 : missionOf(r).threat);
+    return { id, power: clamp(power, 1, LIMIT[th.tests]) };
+  }
+  const lead = r => (camp(r) ? 1 : missionOf(r).lead) + total(r, 'lead');
+  function fill(r) { // threats are fixed as soon as they can be seen
+    while (r.queue.length < r.turn - 1 + lead(r)) r.queue = [...r.queue, nextThreat(r, r.queue.length + 1)];
+  }
+  function forecast(r) {
+    const a = ageOf(r);
+    return r.queue.slice(r.turn - 1, r.turn - 1 + lead(r)).map((q, i) => ({ ...a.threats[q.id], id: q.id, power: q.power, turnsAway: i }));
+  }
+
+  // --- end of turn ---------------------------------------------------------------
+  function gain(r, g) {
+    const cap = RULES.cap + total(r, 'cap');
+    for (const k in g) {
+      if (k === 'food' || k === 'water') r[k] = clamp(r[k] + g[k], 0, cap);
+      else if (k === 'neighbours') r.neighbours = clamp(r.neighbours + g[k], 0, 10);
+      else if (k === 'patience') { if (!camp(r)) r.patience = clamp(r.patience + g[k], 0, missionOf(r).patience); }
+      else if (k === 'families') r.families = clamp(r.families + g[k], 0, MOST);
+      else r[k] = Math.max(0, r[k] + g[k]);
+    }
+  }
+
+  function endRaw(r) {
+    const a = ageOf(r), s = siteOf(r), q = r.queue[r.turn - 1], th = a.threats[q.id];
+    const rep = { turn: r.turn, id: q.id, power: q.power, built: [...r.plan], why: [] };
+    const was = { families: r.families, food: r.food, water: r.water, goods: r.goods, neighbours: r.neighbours, stability: r.stability, patience: r.patience };
+    const st = strength(r);
+    const steady = (n, text) => { r.stability = Math.max(0, r.stability + n); rep.why.push([n, text]); };
+
+    // 1. work: pay, then everything the families bring in
+    for (const id of r.plan) r.goods -= a.works.find(w => w.id === id).cost;
+    r.goods -= countKind(r, 'ship') * RULES.send;
+    for (const p of spots(r)) if (p.here && p.kind !== 'watch' && p.kind !== 'build') for (const k in p.gives) gain(r, { [k]: p.gives[k] * p.here });
+    r.works.push(...r.plan);
+    for (const k of ['food', 'water', 'goods', 'neighbours']) { const n = (s.income[k] || 0) + total(r, 'income', k); if (n) gain(r, { [k]: n }); }
+    for (const id of r.plan) steady(1, a.works.find(w => w.id === id).name + ' built');
+
+    // 2. the threat
+    if (th.boon) { rep.outcome = 'boon'; gain(r, th.gives); }
+    else {
+      rep.resist = th.tests in st ? st[th.tests] : r[th.tests];
+      const short = q.power - rep.resist;
+      rep.short = Math.max(0, short);
+      if (short <= 0) { rep.outcome = 'held'; if (th.uses) gain(r, neg(th.uses)); steady(1, 'Threat held'); }
+      else {
+        rep.outcome = short === 1 ? 'grazed' : 'hit';
+        const hit = { ...th.hit };
+        if (short === 1) { delete hit.families; for (const k in hit) hit[k] = Math.ceil(hit[k] / 2); }
+        gain(r, neg(hit));
+        steady(short === 1 ? -1 : -2, short === 1 ? 'Light damage' : 'Heavy damage');
+      }
+    }
+
+    // 3. everyone eats and drinks
+    const f = r.families, noFood = Math.max(0, f - r.food), noWater = Math.max(0, f - r.water);
+    r.food = Math.max(0, r.food - f);
+    r.water = Math.max(0, r.water - f);
+    rep.noFood = noFood; rep.noWater = noWater;
+    if (noFood + noWater) {
+      const gone = Math.min(r.families, Math.floor(noFood / 2) + Math.floor(noWater / 2));
+      if (gone) r.families -= gone;
+      steady(-1, noFood && noWater ? 'Not enough food and water' : noFood ? 'Not enough food' : 'Not enough water');
+    } else steady(1, 'Everyone fed');
+    if (r.neighbours >= RULES.friends) steady(1, 'Good neighbours');
+    if (r.neighbours <= 1) steady(-1, 'Bad blood with the neighbours');
+
+    // 4. time passes
+    if (!camp(r)) r.patience = Math.max(0, r.patience - 1);
+    if (s.strain && r.turn % s.strain === 0) gain(r, { neighbours: -1 });
+    rep.arrived = 0;
+    while (!camp(r) && r.arrivals < RULES.arrivals.length && r.stability >= RULES.arrivals[r.arrivals]) { r.arrivals++; if (r.families < MOST) { r.families++; rep.arrived++; } }
+    rep.change = {};
+    for (const k in was) if (r[k] !== was[k]) rep.change[k] = r[k] - was[k];
+    rep.lost = Math.max(0, was.families + rep.arrived - r.families);
+    r.lostFamilies += rep.lost;
+    r.report = rep;
+    r.place = {}; r.plan = [];
+
+    if (r.families < 2) return fall(r, 'empty');
+    if (camp(r)) { if (r.turn >= CAMP_TURNS) { r.result = 'rebuilt'; return close(r); } }
+    else {
+      if (r.stability >= RULES.goal) return settle(r);
+      if (r.patience <= 0) return fall(r, 'recalled');
+    }
     r.turn++;
-    startTurn(r);
+    return startTurn(r);
+  }
+  const neg = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, -v]));
+
+  function startTurn(r) {
+    fill(r);
+    if (!camp(r) && RULES.dilemmas.includes(r.turn)) {
+      const a = ageOf(r), pool = a.dilemmas.filter(d => !r.seen.includes(d.id) && (!d.sites || d.sites.includes(r.site)));
+      if (pool.length) { r.dilemma = pool[Math.floor(rand(r) * pool.length)].id; r.seen.push(r.dilemma); }
+    }
     return r;
   }
-  function startTurn(r) {
-    r.used = {};
-    r.left = view(r).actions;
+  const dilemmaOf = r => r.dilemma ? ageOf(r).dilemmas.find(d => d.id === r.dilemma) : null;
+  /** Can this answer ('a' or 'b') be paid for? */
+  function canDecide(r, which) {
+    const d = dilemmaOf(r);
+    if (!d) return false;
+    return Object.entries(d[which].gives).every(([k, v]) => v >= 0 || !['food', 'water', 'goods'].includes(k) || r[k] >= -v);
+  }
+  function decide(r0, which) {
+    if (!canDecide(r0, which)) return r0;
+    const r = copy(r0), g = dilemmaOf(r)[which].gives;
+    gain(r, g);
+    r.dilemma = null;
+    if (r.families < 2) return fall(r, 'empty');
+    if (!camp(r) && r.patience <= 0) return fall(r, 'recalled');
+    if (r.stability >= RULES.goal) return settle(r);
+    return r;
   }
 
-  function fall(r) {
+  /** What ending the turn now would bring. Exact: this turn's threat is already fixed. */
+  function outlook(r) {
+    if (r.phase !== 'turn' || r.dilemma) return null;
+    return endRaw(copy(r)).report;
+  }
+
+  // --- how a town ends --------------------------------------------------------------
+  function fall(r, how) {
     r.fell.push(r.site);
-    if (r.mode === 'camp') return over(r, 'lost');
-    r.level = clamp(r.level - 1, 1, MAX_LEVEL);
+    r.how = how; // 'empty' or 'recalled'
+    if (camp(r)) return over(r, 'lost');
+    r.standing = 1;
     r.phase = 'fallen';
     return r;
   }
-  function survive(r) {
-    if (r.mode === 'camp') r.result = 'rebuilt';
-    else {
-      r.result = r.people >= STRONG ? 'strong' : 'narrow';
-      if (r.result === 'strong') r.level = clamp(r.level + 1, 1, MAX_LEVEL);
-    }
+  function settle(r) {
+    r.result = !r.lostFamilies && r.patience * 4 >= missionOf(r).patience ? 'thriving' : 'steady';
+    r.standing = r.result === 'thriving' ? 2 : r.standing;
     return close(r);
   }
   function close(r) {
-    const pts = { strong: 100, narrow: 60, rebuilt: 25, moved: 0 }[r.result];
-    const bonus = pts >= 60 ? r.people + r.wealth : 0;
-    r.history.push({ age: ageOf(r).id, site: r.site, result: r.result, people: r.people, score: pts + bonus, retried: r.retryUsed });
-    r.score += pts + bonus;
+    const m = missionOf(r), base = { thriving: 100, steady: 70, rebuilt: 20, moved: 0 }[r.result];
+    const pts = base >= 70 ? base + (m.tier - 1) * 50 + (siteOf(r).hard - 1) * 20 + r.patience * 3 : base;
+    r.history.push({ age: ageOf(r).id, site: r.site, mission: m.id, result: r.result, families: r.families, turns: r.turn, score: pts, retried: r.retryUsed });
+    r.score += pts;
+    r.picks = ['thriving', 'steady'].includes(r.result) ? m.reward : 0;
     r.phase = 'reveal';
     return r;
   }
   function over(r, how) {
-    if (how === 'lost') r.history.push({ age: ageOf(r).id, site: r.site, result: 'lost', people: 0, score: 0, retried: true });
+    if (how === 'lost') r.history.push({ age: ageOf(r).id, site: r.site, mission: r.mission, result: 'lost', families: 0, turns: r.turn, score: 0, retried: true });
     r.phase = 'over';
     r.ending = how;
     return r;
   }
 
-  // --- running through the ages ---------------------------------------------
-  function newRun(seed, level) {
+  // --- running through the ages --------------------------------------------------------
+  /** opts: {lessons, standing} from an earlier journey. */
+  function newRun(seed, opts) {
     return {
-      v: 1, seed: seed | 0, rng: seed | 0, age: 0, level: level || 3, phase: 'choose', mode: 'town', site: null, retryUsed: false,
-      people: 40, food: 0, water: 0, wealth: 0, goodwill: 0, watch: 0, brace: 0, works: [], used: {}, left: 0, turn: 1, queue: [],
-      lessons: [], history: [], fell: [], scouted: [], carry: { people: 40, wealth: 5, stores: 0 }, score: 0, peak: 0, report: null, result: null, ending: null,
+      v: 2, seed: seed | 0, rng: seed | 0, age: 0, standing: (opts && opts.standing) || 1, phase: 'mission', mission: null, mode: 'town', site: null,
+      families: START, food: 0, water: 0, goods: 0, neighbours: 0, stability: 0, patience: 0, lostFamilies: 0, arrivals: 0,
+      place: {}, plan: [], works: [], queue: [], seen: [], dilemma: null, turn: 1, scouted: [], retryUsed: false, fell: [], how: null,
+      lessons: (opts && opts.lessons) || [], history: [], carry: { families: START, goods: 2 }, score: 0, picks: 0, report: null, result: null, ending: null,
     };
   }
 
-  // --- scouting: two trips per age, kept through a retry --------------------
+  /** Two missions on offer. Doing well unlocks the bold one. */
+  const offers = r => ageOf(r).missions.filter(m => m.tier === r.standing || m.tier === r.standing + 1);
+  function chooseMission(r0, id) {
+    if (r0.phase !== 'mission' || !offers(r0).some(m => m.id === id)) return r0;
+    const r = copy(r0);
+    r.mission = id; r.phase = 'choose';
+    return r;
+  }
+
+  // scouting: two trips per age, kept through a retry
   const trips = r => TRIPS - r.scouted.length;
-  /** Scouted, or lived there and lost it. Otherwise hide why, risk, bars and likely threats. */
   const known = (r, id) => r.scouted.includes(id) || r.fell.includes(id);
   function scout(r0, id) {
     if (!['choose', 'camp'].includes(r0.phase) || trips(r0) < 1 || known(r0, id) || !ageOf(r0).sites.some(s => s.id === id)) return r0;
@@ -283,7 +312,6 @@
     r.scouted.push(id);
     return r;
   }
-  /** Names of the two threats a site meets most often. */
   function likely(r, id) {
     const a = ageOf(r), s = a.sites.find(x => x.id === id);
     return Object.entries(s.threats).filter(([k]) => !a.threats[k].boon).sort((x, y) => y[1] - x[1]).slice(0, 2).map(([k]) => a.threats[k].name);
@@ -292,21 +320,16 @@
   /** Settle. In phase 'choose' it founds a town, in 'camp' an emergency settlement. */
   function chooseSite(r0, id) {
     const s = ageOf(r0).sites.find(x => x.id === id);
-    if (!s || !['choose', 'camp'].includes(r0.phase)) return r0;
-    if (r0.phase === 'camp' && r0.fell.includes(id)) return r0;
-    const r = copy(r0), camp = r0.phase === 'camp';
-    const extra = LEVEL.stores[r.level - 1] + total({ ...r, works: [] }, 'start', 'stores');
-    r.site = id; r.mode = camp ? 'camp' : 'town'; r.turn = 1; r.works = []; r.watch = 0; r.brace = 0; r.report = null;
-    r.people = camp ? 20 : r.carry.people + total(r, 'start', 'people');
-    r.food = Math.max(3, (camp ? 4 : 8) + extra + (camp ? 0 : r.carry.stores));
-    r.water = Math.max(3, (camp ? 4 : 8) + extra + (camp ? 0 : r.carry.stores));
-    r.wealth = camp ? 0 : Math.max(0, r.carry.wealth + total(r, 'start', 'wealth'));
-    r.goodwill = clamp(s.base.goodwill + total(r, 'start', 'goodwill'), 0, 10);
-    r.peak = r.people;
-    r.queue = makeQueue(r, camp ? CAMP_TURNS : TURNS, camp ? 0.6 : 1);
+    if (!s || !['choose', 'camp'].includes(r0.phase) || (r0.phase === 'camp' && r0.fell.includes(id))) return r0;
+    const r = copy(r0), c = r0.phase === 'camp', m = missionOf(r);
+    Object.assign(r, { site: id, mode: c ? 'camp' : 'town', turn: 1, works: [], place: {}, plan: [], queue: [], dilemma: null, report: null, stability: 0, lostFamilies: 0, arrivals: 0, how: null });
+    r.families = c ? 3 : clamp(r.carry.families + total(r, 'start', 'families'), 2, MOST);
+    r.food = c ? 3 : 5; r.water = c ? 3 : 5;
+    r.goods = c ? 0 : r.carry.goods + m.goods + total(r, 'start', 'goods');
+    r.neighbours = clamp(s.base.neighbours + total(r, 'start', 'neighbours'), 0, 10);
+    r.patience = c ? 0 : m.patience;
     r.phase = 'turn';
-    startTurn(r);
-    return r;
+    return startTurn(r);
   }
 
   /** Choices after a town has fallen: ['retry'] once, then ['move', 'emergency']. */
@@ -314,45 +337,36 @@
   function onFall(r0, choice) {
     if (!fallOptions(r0).includes(choice)) return r0;
     const r = copy(r0);
-    if (choice === 'retry') { r.retryUsed = true; r.phase = 'choose'; r.site = null; }
-    if (choice === 'move') { r.result = 'moved'; r.people = 0; r.wealth = 0; close(r); }
+    if (choice === 'retry') Object.assign(r, { retryUsed: true, phase: 'mission', mission: null, site: null });
+    if (choice === 'move') { r.result = 'moved'; r.families = 0; close(r); }
     if (choice === 'emergency') { r.phase = 'camp'; r.site = null; }
     return r;
   }
 
-  const earnsLesson = r => r.phase === 'reveal' && (r.result === 'strong' || r.result === 'narrow') && r.age < ages().length - 1;
-  /** Leave the reveal: optionally with a lesson, on to the next age or the end. */
-  function finishAge(r0, lessonId) {
-    if (r0.phase !== 'reveal') return r0;
-    const r = copy(r0), a = ageOf(r);
-    if (earnsLesson(r0) && lessonId) {
-      const l = a.lessons.find(x => x.id === lessonId);
-      if (l) r.lessons.push({ id: l.id, name: l.name, gives: l.gives });
-    }
-    if (r.age >= ages().length - 1) return over(r, 'won');
-    r.carry = {
-      strong: { people: 48, wealth: 7, stores: 1 }, narrow: { people: 40, wealth: 5, stores: 0 },
-      rebuilt: { people: 36, wealth: 4, stores: 0 }, moved: { people: 26, wealth: 2, stores: -1 },
-    }[r.result];
-    Object.assign(r, { age: r.age + 1, site: null, mode: 'town', retryUsed: false, fell: [], scouted: [], works: [], phase: 'choose', result: null, report: null });
+  /** Lessons still to choose from in the reveal. */
+  const lessonsLeft = r => r.phase === 'reveal' && r.picks > 0 ? ageOf(r).lessons.filter(l => !r.lessons.some(x => x.id === l.id)) : [];
+  function learn(r0, id) {
+    const l = lessonsLeft(r0).find(x => x.id === id);
+    if (!l) return r0;
+    const r = copy(r0);
+    r.lessons.push({ id: l.id, name: l.name, note: l.note, gives: l.gives });
+    r.picks--;
     return r;
   }
-
-  /** 1 to 5 for the site cards, taken from the numbers the rules really use. */
-  function siteBars(s) {
-    const b = v => clamp(Math.round(v), 1, 5);
-    return {
-      food: b((s.yield.food + 2 * (s.income.food || 0)) / 1.6), water: b((s.yield.water + 2 * (s.income.water || 0)) / 2),
-      trade: b(s.yield.trade + (s.income.wealth || 0)), defence: b(s.base.defence), shelter: b(s.base.shelter), goodwill: b(s.base.goodwill / 2),
-    };
+  function finishAge(r0) {
+    if (r0.phase !== 'reveal') return r0;
+    const r = copy(r0);
+    if (r.age >= ages().length - 1) return over(r, 'won');
+    r.carry = { thriving: { families: 5, goods: 3 }, steady: { families: 4, goods: 2 }, rebuilt: { families: 4, goods: 1 }, moved: { families: 3, goods: 0 } }[r.result];
+    return Object.assign(r, { age: r.age + 1, phase: 'mission', mission: null, site: null, mode: 'town', retryUsed: false, fell: [], scouted: [], works: [], seen: [], picks: 0, result: null, report: null });
   }
 
   const api = {
-    RULES, TURNS, CAMP_TURNS, MAX_LEVEL, STATS, ACTIONS, CAMP_ACTIONS, MANY_HANDS, STRONG,
-    TRIPS, trips, known, scout, likely, newRun, chooseSite, act, can, gain, works, view, forecast, resist,
-    endTurn: r => r.phase === 'turn' ? endRaw(copy(r)) : r,
-    onFall, fallOptions, earnsLesson, finishAge, siteBars, ageOf, siteOf,
-    raw: { copy, act: actRaw, end: endRaw },
+    RULES, TRIPS, CAMP_TURNS, newRun, offers, chooseMission, trips, known, scout, likely, chooseSite,
+    view, spots, works, can, put, take, forecast, outlook, dilemmaOf, canDecide, decide,
+    endTurn: r => r.phase === 'turn' && !r.dilemma ? endRaw(copy(r)) : r,
+    fallOptions, onFall, lessonsLeft, learn, finishAge, ageOf, siteOf, missionOf,
+    raw: { copy, put: putRaw, end: endRaw },
   };
   root.Engine = api;
   if (typeof module !== 'undefined') module.exports = api;

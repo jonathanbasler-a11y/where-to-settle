@@ -1,55 +1,40 @@
 # Contract
 
-Browser game, no build step. Plain scripts on `globalThis`, loaded in this order with relative paths:
-`maps/maps.js`, `src/engine.js`, `src/ages/gadir.js`, `london.js`, `cape.js`, `src/ui.js`.
+Rules, content and screens are separate. A new age is one data file plus its maps.
 
-**Loop:** read the map, scout two of four real towns, settle in one, survive 10 turns with 3 actions each, see what really happened, take 1 of 3 lessons to the next age. Difficulty 1 to 5 follows wins and losses.
-
-## Engine (`globalThis.Engine`, `src/engine.js`)
-A run is plain JSON. Every function returns a new run and never changes the old one.
-
-| Call | Use |
+| File | Job |
 |---|---|
-| `newRun(seed, level=3)` | phase `choose`, age 0 |
-| `trips(run)`, `scout(run, siteId)` | two scouting trips per age, in phase `choose` or `camp`; kept through a retry |
-| `known(run, siteId)` | false: show only name, today, line. True: also `why`, `risk`, `siteBars`, `likely` |
-| `likely(run, siteId)` | names of its two most frequent threats |
-| `chooseSite(run, siteId)` | in phase `choose` or `camp`; then phase `turn` |
-| `view(run)` | `people food water wealth defence shelter goodwill need cap income{food,water,wealth} turn turns left actions year` |
-| `forecast(run)` | visible threats: `{id name warn tests power resist turnsAway boon}`. Index 0 hits at the end of this turn. Held if `resist >= power` |
-| `can(run, action, workId?)` | `{ok, why}`. Actions: `food water trade build defend parley` |
-| `gain(run, action)` | preview, e.g. `{food: 4}` |
-| `works(run)` | `{id name cost note built affordable}[]` |
-| `act(run, action, workId?)` | spends one action. Keep older runs for undo within a turn |
-| `endTurn(run)` | sets `run.report` and the next phase |
-| `fallOptions(run)`, `onFall(run, 'retry'|'move'|'emergency')` | after a fall |
-| `earnsLesson(run)`, `finishAge(run, lessonId?)` | leave the reveal |
-| `siteBars(site)` | 1 to 5 for `food water trade defence shelter goodwill` |
-| `ageOf(run)`, `siteOf(run)` | content objects |
+| `src/engine.js` | All rules. Pure functions: take a run (plain JSON), return a new one. Seeded, no screen code. |
+| `src/ages/<id>.js` | Content of one age, pushed to `globalThis.AGES`. `gadir.js` is the pattern. |
+| `src/ui.js` | Screens. Shows a run and passes on choices. Holds no rules. |
+| `maps/` | Pictures and `maps.js` with every point in percent. Written by `tools/build_maps.py`, never by hand. |
+| `src/ages/drafts/` | London and Cape Town texts in the old format. Not loaded by the game. |
 
-**`run.phase`:** `choose` → `turn` … → `reveal` → `choose` (next age) or `over`.
-A lost town gives `fallen` → `retry` (once) → `choose`; the second time `move` → `reveal`, or `emergency` → `camp` (pick another site, not in `run.fell`) → `turn` with `run.mode === 'camp'` (4 turns; food, water, defend only).
-**Also on a run:** `level score lessons[{name}] history[{age site result people score}] result('strong'|'narrow'|'moved'|'rebuilt') ending('won'|'lost') works[] used{}`.
+## One age
+1. **Mission** (`phase: 'mission'`). Two offers: `tier` equal to `standing`, and one bolder. Standing starts at 1, a thriving town makes it 2, a fall puts it back to 1.
+2. **Choose a town** (`'choose'`). Two scouting trips per age show a town's spots, two advisors and likely trouble.
+3. **Turns** (`'turn'`). Place families on spots, then end the turn. Order: buildings are paid, spots give, buildings give, the threat strikes, everyone eats and drinks, patience drops by 1.
+4. **Dilemma**. At turns 3, 6, 9 and 12 a choice comes before the turn (`run.dilemma`).
+5. **End**. Stability 25 settles the town: `thriving` (no family lost, a quarter of the patience left) or `steady`. Under 2 families or no patience left, it falls.
+6. **Fallen** (`'fallen'`). First fall: `retry`. Second: `move`, or `emergency` (4 turns, food, water and watch only).
+7. **Reveal** (`'reveal'`). What really happened, and `picks` lessons to choose.
 
-**`run.report`** after `endTurn`: `{turn id power resist outcome('held'|'hit'|'boon') lost need starved thirst born people}`. Texts: `ageOf(run).threats[id].held` for held and boon, `.fail` for hit.
+**Stability each turn:** everyone fed +1 (short -1), threat held +1, one short -1, more than one short -2, each building +1, goodwill 8 or more +1, goodwill 1 or less -1.
 
-**Rules worth telling the player:** food and water are used up each turn (`need`); running short costs people; under 15 people the town is given up; the same action only twice per turn; from 60 people a 4th action; defend fades by half each turn, and its shelter lasts one turn; goodwill of 2 or less halves trade; 45 people or more at the end is a strong win.
+## Engine
+`newRun(seed, {standing, lessons})`, `offers`, `chooseMission(run, id)`, `trips`, `known`, `scout`, `likely`, `chooseSite(run, id)`, `view`, `spots`, `works`, `can(run, spot, work)`, `put(run, spot, work)`, `take(run, spot)`, `forecast`, `outlook` (exact result of ending the turn now), `dilemmaOf`, `canDecide`, `decide(run, 'a' | 'b')`, `endTurn`, `fallOptions`, `onFall(run, choice)`, `lessonsLeft`, `learn`, `finishAge`.
 
-## Maps (`globalThis.MAPS`, `maps/*.jpg`)
-`MAPS[key].pts[name] = [x%, y%]` and `MAPS[key].lines[name] = [[x%, y%], …]` on the image.
-- Overviews `gadir`, `london`, `cape`: 10:9. Each has a `_today` image with the same camera and pins (modern coast and cities).
-- Close-ups `town_<siteId>`: 4:3, with the point `town`.
-
-Points and lines besides the site ids:
-- `gadir`: rio azna chin strait ship ocean. `london`: durovernum (Canterbury) icenian (Iceni land) channel ship. `cape`: robben mount falsebay ocean ship.
-- `town_onoba` lines goods, moat. `town_gadir` lines land, path. `town_londinium` lines bridge, tide (up the river), west, north, south (roads). `town_capetown` lines stream (mountain to shore), storm (from the north-west).
+A choice that is not allowed returns the same run.
 
 ## Age file
-`src/ages/gadir.js` is the pattern: same fields, same order, same tone. `test/content.test.js` checks every field and length.
-- **Effects** (`gives` on works and lessons): `defence shelter cap tradeFood lead`, `income{food water wealth goodwill}`, `yield{food water trade defend parley}`, `guard{threatId}`, `start{people wealth goodwill stores}` (lessons only).
-- **Threats:** `tests` one of `defence shelter goodwill food water wealth`; `power` 3 to 9 (grows over the turns); `hit` in people % plus units; `uses` what is used up when a store test is met. Or `boon: true` with `gives`.
-- `sites[].threats` are weights. `fixed: [{turn, id, sites?}]` puts a historic event on its real date; the year of a turn is `years.from + (turn - 1) * years.step`.
-- **Text:** `line` is what you can tell from the ship, so it describes the place and leaves the catch to `risk`. Plain, short sentences for a player on a phone. British spelling. No dashes as punctuation, no exclamation marks, no emoji. People who already lived there are neighbours with their own interests, never obstacles.
+- `missions`: three, tiers 1 to 3, with `patience`, `threat` (added to threat strength), `lead` (turns of warning), `goods`, `thanks` (patience per shipment), `reward` (lessons).
+- `advisors`: name and role. Each site has two `views` by advisors who disagree.
+- `sites`: four. `hard` 1 to 3, `close` (reveal picture), `board` (playing map), `spots`, `base`, `strain` (goodwill drops by 1 every so many turns, 0 is never), `threats` (id: weight), `fate`.
+- `spots`: `kind` is one of water, field, fish, ore, market, elders, watch, ship, build. `room` 1 to 3 families, `gives` per family, `friendly` is the goodwill needed. Each `id` is a point of the same name on the board.
+- `threats`: `tests` guard, shelter, neighbours, food or water against `power`. `hit` is what a failure costs, `uses` what holding costs. Good events have `boon: true` and `gives`.
+- `works` and `lessons` share `gives`: `income`, `yield` (by spot kind), `room`, `guard`, `shelter`, `cap`, `lead`, `start`.
+- `dilemmas`: two answers and a real `fact`. At least one answer must not cost food, water or goods.
+- Texts: plain words, no dashes as punctuation, no exclamation marks. Lengths are checked in `test/content.test.js`. Every historical claim needs a source.
 
-## Checks
-`node --test` and `node tools/balance.js <age> 150`. Targets for the sensible bot at level 3: 55 to 85% per site, average 65 to 78%; random under 15%; the historic site never the worst; level 5 clearly below level 1.
+## Balance
+`node tools/balance.js [games]` lets bots play. Aims on the middle mission: random play under 10%, careful play 75% in easy towns down to about 55% in the hardest, 8 to 12 turns.

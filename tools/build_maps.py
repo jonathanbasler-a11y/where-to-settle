@@ -27,7 +27,7 @@ def cadiz_gulf(m, rivers=True):
     for k, (x, y, r) in enumerate([(-6.09, 37.20, .028), (-6.02, 37.18, .022), (-6.22, 37.18, .02), (-6.0, 37.11, .016)]):
         m.flood([(x - r, y), (x, y + r * .6), (x + r, y + r * .15), (x + r * .3, y - r * .6)], shallow=.9, wobble=1, seed=20 + k)
     # an arm of the lagoon reached the foot of Asta
-    m.flood([(-6.34, 36.84), (-6.24, 36.80), (-6.215, 36.765), (-6.19, 36.775), (-6.185, 36.80), (-6.15, 36.82), (-6.12, 36.90), (-6.25, 36.88)], below=6, shallow=.9)
+    m.flood([(-6.34, 36.84), (-6.24, 36.80), (-6.215, 36.765), (-6.19, 36.775), (-6.185, 36.80), (-6.188, 36.83), (-6.20, 36.87), (-6.25, 36.88)], below=6, shallow=.9, wobble=1)
     # Huelva: two rivers meet around the town's hills
     m.flood([(-7.02, 37.17), (-7.02, 37.23), (-6.985, 37.33), (-6.955, 37.33), (-6.955, 37.27), (-6.962, 37.235), (-6.93, 37.222), (-6.90, 37.24), (-6.84, 37.30), (-6.80, 37.325),
              (-6.79, 37.31), (-6.83, 37.27), (-6.865, 37.215), (-6.84, 37.15), (-6.87, 37.12), (-6.95, 37.16)], below=5, shallow=.75)
@@ -108,13 +108,30 @@ CLOSE = {
     'stellenbosch': dict(view=dict(lon=18.87, lat=-33.935, width=20, exag=1.8, lush=.5, smooth=.05), edit=lambda m: (cape(m), m.stream([(18.97, -33.985), (18.91, -33.955), (18.875, -33.938), (18.845, -33.942), (18.80, -33.975), (18.77, -34.02), (18.75, -34.07)], .07)), pts=dict(town=(18.860, -33.935))),
 }
 
+# The playing boards: one point for every spot where families can work.
+BOARD = {
+    'onoba': dict(view=dict(lon=-6.92, lat=37.262, width=17, exag=5, lush=.35, smooth=.06), edit=lambda m: cadiz_gulf(m, False), pts=dict(
+        build=(-6.935, 37.258), market=(-6.912, 37.268), elders=(-6.925, 37.287), watch=(-6.955, 37.285), water=(-6.945, 37.315), field=(-6.905, 37.315),
+        ore=(-6.850, 37.283), fish=(-6.985, 37.250), ship=(-6.945, 37.222))),
+    'asta': dict(view=dict(lon=-6.175, lat=36.795, width=18, exag=5, lush=.35, smooth=.06), edit=lambda m: cadiz_gulf(m, False), pts=dict(
+        build=(-6.175, 36.785), watch=(-6.145, 36.800), market=(-6.205, 36.768), elders=(-6.160, 36.755), field=(-6.120, 36.770), water=(-6.205, 36.740),
+        fish=(-6.215, 36.805), ship=(-6.200, 36.850))),
+    'spal': dict(view=dict(lon=-6.01, lat=37.385, width=13, exag=5, lush=.4, smooth=.08), edit=lambda m: cadiz_gulf(m, True), pts=dict(
+        build=(-5.986, 37.389), elders=(-6.045, 37.394), market=(-5.962, 37.402), water=(-6.000, 37.372), field=(-6.030, 37.360), ore=(-6.050, 37.430),
+        fish=(-5.985, 37.423), watch=(-5.965, 37.368), ship=(-6.017, 37.345))),
+    'gadir': dict(view=dict(lon=-6.225, lat=36.535, width=24, exag=3, lush=.4, smooth=.05), edit=lambda m: cadiz_gulf(m, False), pts=dict(
+        build=(-6.293, 36.539), water=(-6.265, 36.503), watch=(-6.232, 36.462), boats=(-6.235, 36.610), fish=(-6.318, 36.490), market=(-6.235, 36.555),
+        elders=(-6.162, 36.628), ship=(-6.285, 36.578))),
+}
+
 
 def build(key, draft=False):
-    """key is age, age_today, or town_<id>."""
-    close, today = key.startswith('town_'), key.endswith('_today')
-    d = CLOSE[key[5:]] if close else OVER[key.replace('_today', '')]
+    """key is age, age_today, town_<id> or board_<id>."""
+    board, today = key.startswith('board_'), key.endswith('_today')
+    close = board or key.startswith('town_')
+    d = BOARD[key[6:]] if board else CLOSE[key[5:]] if close else OVER[key.replace('_today', '')]
     grid = (900 if draft else 1500) if close else (1300 if draft else 2600)
-    m = Map(aspect=4 / 3 if close else 10 / 9, grid=grid, pitch=42 if close else 46, today=today, **d['view'])
+    m = Map(aspect=6 / 5 if board else 4 / 3 if close else 10 / 9, grid=grid, pitch=42 if close else 46, today=today, **d['view'])
     m.rivers() if today else d['edit'](m)
     px = (600 if draft else 1200) if close else (700 if draft else 1600)
     m.shade().render(px, 1 if draft else 2).save(f'{ROOT}/{key}.jpg', quality=82, optimize=True, progressive=True)
@@ -129,7 +146,7 @@ def build(key, draft=False):
 
 if __name__ == '__main__':
     draft = '--draft' in sys.argv
-    keys = [*OVER, *(k + '_today' for k in OVER), *('town_' + k for k in CLOSE)]
+    keys = [*OVER, *(k + '_today' for k in OVER), *('town_' + k for k in CLOSE), *('board_' + k for k in BOARD)]
     want = [a for a in sys.argv[1:] if not a.startswith('-')] or keys
     path = f'{ROOT}/maps.js'
     data = json.loads(open(path).read().split('MAPS=', 1)[1].rstrip(';\n')) if os.path.exists(path) else {}
