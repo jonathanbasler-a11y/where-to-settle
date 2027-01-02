@@ -1,6 +1,6 @@
 const test = require('node:test'), assert = require('node:assert/strict');
 const E = require('../src/engine.js');
-require('../src/ages/gadir.js');
+for (const a of ['gadir', 'london', 'cape']) require(`../src/ages/${a}.js`);
 const START = (site = 'onoba', mission = 'post', seed = 7, opts) => E.chooseSite(E.chooseMission(E.newRun(seed, opts), mission), site);
 const quiet = (r, over = {}) => ({ ...r, dilemma: null, queue: Array.from({ length: 40 }, () => ({ id: 'raid', power: 1 })), food: 9, water: 9, ...over });
 const fallen = r => E.endTurn(quiet(r, { patience: 1, stability: 0 }));
@@ -76,7 +76,7 @@ test('a dilemma stops the turn until it is decided', () => {
   assert.equal(E.endTurn(r), r); assert.equal(E.put(r, 'water'), r);
   assert.equal(E.canDecide(r, 'a'), false); assert.equal(E.decide(r, 'a'), r);
   const d = E.decide(r, 'b'); assert.equal(d.dilemma, null); assert.equal(d.neighbours, r.neighbours - 2);
-  for (const x of AGES[0].dilemmas) assert.ok(['a', 'b'].some(k => E.canDecide({ ...r, dilemma: x.id, food: 0, water: 0, goods: 0 }, k)), x.id + ' can leave the player stuck');
+  AGES.forEach((a, age) => { for (const x of a.dilemmas) assert.ok(['a', 'b'].some(k => E.canDecide({ ...r, age, dilemma: x.id, food: 0, water: 0, goods: 0 }, k)), x.id + ' can leave the player stuck'); });
 });
 
 test('stability settles the town, and doing well opens bolder missions', () => {
@@ -84,9 +84,8 @@ test('stability settles the town, and doing well opens bolder missions', () => {
   assert.equal(r.phase, 'reveal'); assert.equal(r.result, 'thriving'); assert.equal(r.standing, 2);
   assert.equal(E.lessonsLeft(r).length, 3);
   r = E.learn(r, 'cisterns'); assert.equal(r.lessons.length, 1); assert.equal(E.lessonsLeft(r).length, 0);
-  r = E.finishAge(r); assert.equal(r.ending, 'won');
-  const next = E.newRun(3, { standing: r.standing, lessons: r.lessons });
-  assert.deepEqual(E.offers(next).map(m => m.id), ['post', 'tribute']);
+  const next = E.finishAge(r); assert.equal(next.phase, 'mission'); assert.equal(E.ageOf(next).id, 'london', 'a settled town leads to the next map'); assert.equal(next.carry.families, 5);
+  assert.deepEqual(E.offers(next).map(m => m.id), ['market', 'province']);
   assert.equal(E.endTurn(quiet(START(), { stability: 24, lostFamilies: 1 })).result, 'steady');
 });
 
@@ -110,4 +109,33 @@ test('two scouting trips, kept through a retry', () => {
   r = E.scout(E.scout(E.scout(r, 'onoba'), 'onoba'), 'gadir');
   assert.equal(E.trips(r), 0); assert.equal(E.scout(r, 'asta'), r); assert.equal(E.likely(r, 'spal').length, 2);
   assert.equal(E.trips(E.onFall(fallen(E.chooseSite(r, 'spal')), 'retry')), 0);
+});
+
+const every = fn => AGES.forEach((a, age) => a.sites.forEach(s => a.missions.forEach(m => fn(E.chooseSite({ ...E.newRun(s.id.length * 31 + m.tier), age, phase: 'choose', mission: m.id }, s.id), a, s, m))));
+
+test('no threat is ever stronger than the town can reach', () => every((r, a, s, m) => {
+  for (let seed = 0; seed < 12; seed++) {
+    let q = E.chooseSite({ ...E.newRun(seed * 99 + 5), age: r.age, phase: 'choose', mission: m.id }, s.id);
+    for (let t = 1; t <= 14 && q.phase === 'turn'; t++) {
+      for (const f of [...E.forecast(q), E.omen(q)]) {
+        if (!f || f.boon) continue;
+        const most = ['guard', 'shelter'].includes(f.tests) ? E.reach(q, f.tests) : f.tests === 'neighbours' ? 10 : E.RULES.cap;
+        assert.ok(f.power <= most, `${s.id}, ${m.id}, turn ${t}: ${f.name} needs ${f.power} ${f.tests}, the town can reach ${most}`);
+      }
+      q = E.endTurn({ ...q, dilemma: null, food: 9, water: 9, families: 5, patience: 9, stability: 1 });
+    }
+  }
+}));
+
+test('every threat has something that helps', () => every((r, a, s) => {
+  for (const k in s.threats) { const t = a.threats[k]; if (!t.boon) assert.ok(E.helps({ ...r, neighbours: 6 }, t.tests).length >= 2, `${s.id}: nothing helps against ${t.name}`); }
+}));
+
+test('great events are seen coming', () => {
+  const at = turn => E.omen({ ...E.chooseSite({ ...E.newRun(2), age: 1, phase: 'choose', mission: 'market' }, 'londinium'), turn });
+  assert.equal(at(2), null); assert.equal(at(3).id, 'boudica'); assert.equal(at(3).turnsAway, 4);
+  let r = E.chooseSite({ ...E.newRun(2), age: 1, phase: 'choose', mission: 'market' }, 'londinium');
+  for (let i = 1; i < 7; i++) r = E.endTurn({ ...r, dilemma: null, food: 9, water: 9, families: 5, patience: 9, stability: 1 });
+  assert.equal(E.forecast(r)[0].id, 'boudica');
+  assert.equal(E.omen({ ...E.chooseSite({ ...E.newRun(2), age: 1, phase: 'choose', mission: 'market' }, 'rutupiae'), turn: 4 }), null);
 });

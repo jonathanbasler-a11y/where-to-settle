@@ -1,7 +1,7 @@
 // Bots play many games and print how often a town becomes stable.
-// node tools/balance.js [games]
+// node tools/balance.js [games] [town]
 const E = require('../src/engine.js');
-require('../src/ages/gadir.js');
+for (const a of ['gadir', 'london', 'cape']) require(`../src/ages/${a}.js`);
 const { copy, put, end } = E.raw, N = +process.argv[2] || 100;
 let s = 1; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
 
@@ -33,10 +33,12 @@ function turn(r, skill) {
   return best;
 }
 function rate(site, tier, skill, n) {
+  const age = AGES.findIndex(a => a.sites.some(t => t.id === site));
   const o = { won: 0, good: 0, turns: 0, recalled: 0 };
   for (let i = 0; i < n; i++) {
     let r = E.newRun(1000 + i * 77, { standing: Math.min(2, tier) });
-    r = E.chooseSite(E.chooseMission(r, AGES[0].missions[tier - 1].id), site);
+    for (let k = 0; k < age; k++) { const l = AGES[k].lessons[i % 3]; r.lessons = [...r.lessons, l]; } // one lesson from each earlier age
+    r = E.chooseSite(E.chooseMission({ ...r, age }, AGES[age].missions[tier - 1].id), site);
     while (r.phase === 'turn' && r.turn < 40) r = turn(r, skill);
     if (r.phase === 'reveal') { o.won++; o.turns += r.turn; if (r.result === 'thriving') o.good++; }
     if (r.how === 'recalled') o.recalled++;
@@ -46,6 +48,6 @@ function rate(site, tier, skill, n) {
 module.exports = { rate };
 if (require.main === module) {
   const f = v => `${String(v.won).padStart(3)}% in ${String(v.turns).padStart(2)}, ${String(v.good).padStart(2)}% thriving`;
-  for (const t of AGES[0].sites) for (const tier of [1, 2, 3])
+  for (const t of AGES.flatMap(a => a.sites).filter(x => !process.argv[3] || x.id === process.argv[3])) for (const tier of [1, 2, 3])
     console.log(tier === 1 ? `${t.id} (${t.hard})`.padEnd(10) : ' '.repeat(10), `mission ${tier}  random ${String(rate(t.id, tier, 0, N).won).padStart(2)}%   careful ${f(rate(t.id, tier, .75, N))}   best ${f(rate(t.id, tier, 1, N >> 1))}`);
 }

@@ -3,7 +3,7 @@
   'use strict';
   const E = globalThis.Engine, MAPS = globalThis.MAPS;
   const AGES = () => globalThis.AGES || [];
-  const KEY = 'where-to-settle:v2', BEST = 'where-to-settle:best';
+  const KEY = 'where-to-settle:v3', BEST = 'where-to-settle:best';
   const $ = s => document.querySelector(s);
   const app = $('#app'), stage = $('#stage'), panel = $('#panel'), live = $('#live');
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -40,6 +40,8 @@
     goods: '<path d="M8 2h8v3l-2 2c4 2 5 5 5 8 0 4-3 6-5 8h-4c-2-2-5-4-5-8 0-3 1-6 5-8L8 5z" fill="#c07a3e"/><path d="M12 2h4v3l-2 2c4 2 5 5 5 8 0 4-3 6-5 8h-2z" fill="#8f5527"/><path d="M5.500 13h13" stroke="#f4e3c8" stroke-width="2"/>',
     ore: '<path d="M2 19l4-9 6-4 6 3 4 10z" fill="#8d98a3"/><path d="M12 6l6 3 4 10H12z" fill="#66727e"/><path d="M6 15l3-4 3 2zM14 16l2-4 3 3z" fill="#dfe7ec"/>',
     fish: '<path d="M2 12c4-6 11-6 15 0-4 6-11 6-15 0z" fill="#5b93b5"/><path d="M2 12h15c-4 6-11 6-15 0z" fill="#3a6d8d"/><path d="M15 12l7-5v10z" fill="#3a6d8d"/><circle cx="6.500" cy="10.500" r="1.200" fill="#fff"/>',
+    cart: '<path d="M2 8h16l-2 8H4z" fill="#8a5a35"/><path d="M10 8h8l-2 8h-6z" fill="#5f3b21"/><path d="M17 11h6" stroke="#5f3b21" stroke-width="2"/><circle cx="9" cy="17" r="5" fill="#d9cdb4" stroke="#4a3526" stroke-width="2"/><path d="M9 12v10M4 17h10" stroke="#4a3526" stroke-width="1.500"/>',
+    timber: '<path d="M12 1l7 9h-4l5 7H4l5-7H5z" fill="#4f7a4a"/><path d="M12 1l7 9h-4l5 7h-8z" fill="#35582f"/><path d="M10 17h4v6h-4z" fill="#6b4a2c"/>',
     build: '<path d="M4 20L14 9l2 2L6 22z" fill="#8a5a35"/><path d="M9 6l5-4 8 7-3 4-4-3-2 1z" fill="#66727e"/><path d="M14 2l8 7-3 4z" fill="#4a5763"/>',
     patience: '<path d="M5 2h14v3H5zM5 19h14v3H5z" fill="#8a5a35"/><path d="M7 5h10c0 4-3 5-3 7s3 3 3 7H7c0-4 3-5 3-7S7 9 7 5z" fill="#e9dfc6"/><path d="M9 8h6l-3 4zM8 19c0-3 2-4 4-4s4 1 4 4z" fill="#d19a2a"/>',
     stability: '<path d="M2 11L12 3l10 8z" fill="#b65a36"/><path d="M4 11h16v11H4z" fill="#e9dfc6"/><path d="M12 11h8v11h-8z" fill="#c4b595"/><path d="M10 15h4v7h-4z" fill="#4a3526"/>',
@@ -183,7 +185,7 @@
       const say = `${p.name}, ${p.here} of ${p.room} places taken` + (p.open.ok || p.here >= p.room ? '' : ', ' + p.open.why);
       const shut = !p.open.ok && !p.here && v.idle > 0;
       return `<button class="pin spot${town ? ' town' : ''}${shut ? ' shut' : ''}" ${xy(pt(site.board, p.id))} data-do="spot" data-id="${esc(p.id)}" aria-pressed="false" ${active ? '' : 'disabled'} aria-label="${esc(say)}">
-        <span class="tok">${town ? svg(TOWN[stage3], 'icon', '0 0 46 46') : icon(KIND[p.kind])}</span>
+        <span class="tok">${town ? svg(TOWN[stage3], 'icon', '0 0 46 46') : icon(p.icon || KIND[p.kind])}</span>
         <span class="figs">${Array.from({ length: p.room }, (_, i) => figure(i < p.here)).join('')}</span>
         <span class="lab">${esc(p.name)}</span></button>`;
     }).join('');
@@ -218,12 +220,12 @@
     posterMap(age);
     const b = best(0);
     return `<h1 tabindex="-1">Where to Settle</h1>
-      <p>Lead a few families to a real coast, choose where to settle, and make the town stable before your sponsor loses patience.</p>
+      <p>Lead a few families to three real coasts in three ages. Choose where to settle, and make each town stable before your sponsor loses patience.</p>
       <div class="row">${saved ? btn('Continue', 'continue') + btn('New game', 'new', '') : btn('Set sail', 'new')}</div>
       <details><summary>How to play</summary><ul>
         <li>Pick a mission: safe or bold.</li>
         <li>Choose one of four real towns. Two scouting trips show you what two of them offer.</li>
-        <li>Each turn, tap places on the map to send your families there. Every family needs 1 food and 1 water.</li>
+        <li>Each turn, tap places on the map to send your families there. Tap a full place to take them back. Every family needs 1 food and 1 water.</li>
         <li>Watch the coming threat. Reach its strength and you hold.</li>
         <li>Stability grows when everyone is fed, threats are held, you build, and the neighbours are friends.</li>
         <li>Patience drops every turn. Shipping goods wins some back.</li>
@@ -252,7 +254,21 @@
   const gainText = g => Object.entries(g).map(([k, n]) => signed(n) + ' ' + NAMES[k]).join(', ');
   const level = (n, word) => `<span class="lev" role="img" aria-label="${word} ${n} of 3">${[1, 2, 3].map(i => `<i class="${i <= n ? 'on' : ''}"></i>`).join('')}</span>`;
 
+  // Where the settlers come from and how they travel, told once per age.
+  const untold = run => state.told !== run.seed + ':' + run.age && !run.retryUsed;
+  function introScreen(run) {
+    const age = E.ageOf(run), I = age.intro, M = MAPS[I.map], line = (pts, dash) => {
+      const p = pts.map(q => [q[0] * 12, q[1] * 9]), d = smooth(p);
+      return `<path d="${d}" fill="none" stroke="#06131d" stroke-opacity=".55" stroke-width="13" stroke-linecap="round"/><path d="${d}" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-dasharray="${dash}"/>`;
+    };
+    const html = `<svg viewBox="0 0 1200 900" preserveAspectRatio="none" aria-hidden="true">${line(M.lines.route, 'none')}${M.lines.on ? line(M.lines.on, '4 22') : ''}</svg>` +
+      I.marks.map(m => `<span class="mark${m.at === 'goal' ? ' goal' : ''}" ${xy(M.pts[m.at])}></span><span class="lab" data-x="${M.pts[m.at][0]}" data-y="${M.pts[m.at][1]}" data-side="top"><b>${esc(m.name)}</b><small>${esc(m.sub)}</small></span>`).join('');
+    setMap(I.map, html, [...Object.values(M.pts), ...M.lines.route], 4 / 3);
+    return `<p class="when">${year(age.years.from)}</p><h2 tabindex="-1">${esc(I.title)}</h2>${I.text.map(t => `<p>${esc(t)}</p>`).join('')}${btn('Set sail', 'told')}`;
+  }
+
   function missionScreen(run) {
+    if (untold(run)) return introScreen(run);
     const age = E.ageOf(run);
     overviewMap(age, run);
     const list = E.offers(run);
@@ -269,7 +285,7 @@
     const age = E.ageOf(run), camp = run.phase === 'camp';
     overviewMap(age, run);
     const s = age.sites.find(x => x.id === ui.sel);
-    const perk = p => p.kind === 'build' || p.kind === 'ship' ? '' : `<li>${icon(KIND[p.kind])}<span><b>${esc(p.name)}</b>${p.room > 1 ? p.room + ' families, each ' : '1 family, '}${esc(gainText(p.gives))}${p.friendly ? `. Needs goodwill ${p.friendly}` : ''}</span></li>`;
+    const perk = p => p.kind === 'build' || p.kind === 'ship' ? '' : `<li>${icon(p.icon || KIND[p.kind])}<span><b>${esc(p.name)}</b>${p.room > 1 ? p.room + ' families, each ' : '1 family, '}${esc(gainText(p.gives))}${p.friendly ? `. Needs goodwill ${p.friendly}` : ''}</span></li>`;
     const card = s ? `<article class="card" aria-live="polite">
         <div><h3>${esc(s.name)}</h3><p class="today">Today ${esc(s.today)}</p></div>
         <p>${esc(s.line)}</p>
@@ -287,6 +303,10 @@
       ${tripLine(run)}${s ? card + intro : intro + card}`;
   }
 
+  function helpLine(run, test, word) {
+    const list = E.helps(run, test).slice(0, 4).map(h => `${esc(h.name)} +${h.add}${h.cost ? ` (${h.cost} goods)` : ''}`);
+    return list.length ? `<p class="next"><b>${word}:</b> ${list.join(', ')}</p>` : '';
+  }
   function threatBox(run, out) {
     const [t, next] = E.forecast(run);
     let h = `<section class="threat" aria-label="What is coming"><h3>${esc(t.name)}</h3><p>${esc(t.warn)}</p>`;
@@ -295,7 +315,10 @@
       const end = { held: 'you will hold', grazed: '1 short, light damage', hit: out.short + ' short, heavy damage' }[out.outcome];
       h += `<p class="verdict${out.outcome === 'held' ? '' : ' bad'}">Needs ${t.power} ${NAMES[t.tests]}. You have ${out.resist}: ${end}</p>`;
     }
+    if (!t.boon && out.outcome !== 'held') h += helpLine(run, t.tests, 'What helps');
     if (next) h += `<p class="next">Next turn: ${esc(next.name)}${next.boon ? '' : ', needs ' + next.power + ' ' + NAMES[next.tests]}</p>`;
+    const o = E.omen(run);
+    if (o) h += `<p class="omen">In ${o.turnsAway} turns: ${esc(o.name)}. Needs ${o.power} ${NAMES[o.tests]}.</p>`;
     return h + '</section>';
   }
 
@@ -311,13 +334,14 @@
 
   function spotCard(run) {
     const p = ui.spot && E.spots(run).find(x => x.id === ui.spot);
-    if (!p) return `<p class="pick hint">${Object.keys(run.place).length ? 'Tap a place to send another family.' : 'Tap a place on the map to send a family there.'}</p>`;
+    if (!p) return `<p class="pick hint">Tap a place on the map to send a family. Tap it again when it is full to take them back.</p>`;
     const age = E.ageOf(run), plan = run.plan.map(id => age.works.find(w => w.id === id).name).join(', ');
     const what = p.kind === 'build' ? (plan ? 'Building: ' + plan : 'One family can build here each turn.')
       : p.kind === 'ship' ? `Costs ${E.RULES.send} goods, ${signed(p.gives.patience)} patience`
       : `Each family ${gainText(p.gives)}`;
     const why = !p.open.ok && !p.here ? p.open.why : '';
-    return `<div class="pick"><div><b>${esc(p.name)}</b><span>${esc(why || what)}</span></div>
+    const back = p.here && !p.open.ok ? 'Tap the place again to take them back.' : '';
+    return `<div class="pick"><div><b>${esc(p.name)}</b><span>${esc(why || what)}</span>${back ? `<span class="back">${back}</span>` : ''}</div>
       <div class="step">${btn('−', 'less', '', `aria-label="Take a family away" ${p.here ? '' : 'disabled'}`)}<b>${p.here}</b>${btn('+', 'more', '', `aria-label="Send a family" ${p.open.ok ? '' : 'disabled'}`)}</div></div>`;
   }
 
@@ -338,8 +362,9 @@
     hud(run, out);
     if (ask) return turnHead(run, v) + dilemmaBody(run);
     if (ui.build) {
+      const [t, soon] = E.forecast(run), now = new Set([t, soon, E.omen(run)].filter(x => x && !x.boon).flatMap(x => E.helps(run, x.tests).filter(h => h.cost).map(h => h.id)));
       return `<div class="row between"><h3>Build with ${v.spare} goods</h3>${btn('Back', 'closebuild', '')}</div>
-        <div class="list">${E.works(run).map(w => `<button class="choice work" data-do="work" data-k="w-${esc(w.id)}" data-id="${esc(w.id)}" ${E.can(run, 'build', w.id).ok ? '' : 'disabled'}><span><b>${esc(w.name)}</b><span>${esc(w.note)}</span></span><span>${w.built ? 'Built' : w.cost + ' goods'}</span></button>`).join('')}</div>`;
+        <div class="list">${E.works(run).map(w => `<button class="choice work" data-do="work" data-k="w-${esc(w.id)}" data-id="${esc(w.id)}" ${E.can(run, 'build', w.id).ok ? '' : 'disabled'}><span><b>${esc(w.name)}</b><span>${esc(w.note)}</span>${now.has(w.id) ? '<span class="now">Helps against what is coming</span>' : ''}</span><span>${w.built ? 'Built' : w.cost + ' goods'}</span></button>`).join('')}</div>`;
     }
     const figs = Array.from({ length: v.families }, (_, i) => figure(i < v.idle)).join('');
     const d = out.change.stability || 0;
@@ -347,7 +372,7 @@
     return `${turnHead(run, v)}${threatBox(run, out)}${statList(v, out)}${spotCard(run)}${sum}
       ${out.lost ? `<p class="warn">You will lose ${out.lost} ${out.lost > 1 ? 'families' : 'family'} this turn.</p>` : ''}
       <div class="bar"><div class="figs" role="img" aria-label="${v.idle} of ${v.families} families free">${figs}<span>${v.idle ? v.idle + ' free' : 'All busy'}</span></div>
-      ${btn('Clear', 'clear', '', Object.keys(run.place).length ? '' : 'disabled')}${btn('End turn', 'end')}</div>`;
+      ${btn('Take all back', 'clear', '', Object.keys(run.place).length ? '' : 'disabled')}${btn('End turn', 'end')}</div>`;
   }
 
   function resultScreen(run) {
@@ -438,19 +463,21 @@
     }[run.result];
     const left = E.lessonsLeft(run), last = run.age >= AGES().length - 1;
     const safe = u => /^https?:\/\//.test(u) ? u : '#';
+    const beat = b => { const p = s.spots.find(x => x.id === b.at); return `<li>${icon(p.icon || KIND[p.kind])}<span><b>${esc(p.name)}</b>${esc(b.text)}</span></li>`; };
+    const next = AGES()[run.age + 1], go = last ? 'See your whole story' : `Sail on to ${year(next.years.from)}`;
     return `<h2 tabindex="-1">${RESULTS[run.result]}</h2>
-      <div class="two"><div class="card"><h3>Your ${esc(s.name)}</h3><p>${esc(yours)}</p>${h.score ? `<p><strong>${h.score} points</strong></p>` : ''}</div>
-      <div class="card"><h3>In history</h3><p>${esc(s.fate)}</p></div></div>
-      ${left.length ? `<h3>${run.picks > 1 ? 'Choose ' + run.picks + ' lessons' : 'Choose a lesson'} to take with you</h3><div class="list">${left.map(l => `<button class="choice" data-do="learn" data-k="l-${esc(l.id)}" data-id="${esc(l.id)}"><b>${esc(l.name)}</b><span>${esc(l.note)}</span></button>`).join('')}</div>` : ''}
+      <p>${esc(yours)}${h.score ? ` <strong>${h.score} points.</strong>` : ''}</p>
+      <h2>What happened at the real ${esc(s.name)}</h2>
+      <ul class="beats">${s.story.map(beat).join('')}</ul>
+      <p>${esc(s.fate)}</p>
       <h2>${esc(R.title)}</h2><p>${esc(R.text)}</p>
       ${R.shots.map(shot).join('')}
-      <ul>${R.points.map(p => `<li>${esc(p)}</li>`).join('')}</ul>
+      ${R.points.map(p => `<p>${esc(p)}</p>`).join('')}
       <p>${esc(R.already)}</p>
-      <h3>The four towns</h3>
-      ${overviewFigure(age)}
-      ${age.sites.filter(x => x !== s).map(x => `<p><strong>${esc(x.name)}</strong>, today ${esc(x.today)}. ${esc(x.fate)}</p>`).join('')}
-      <details><summary>Sources</summary><ul>${R.sources.map(l => `<li><a href="${esc(safe(l.u))}" target="_blank" rel="noopener noreferrer">${esc(l.t)}</a></li>`).join('')}</ul></details>
-      ${btn(last ? 'See your story' : 'On to the next age', 'finish', left.length ? '' : 'main')}`;
+      ${left.length ? `<h2>${run.picks > 1 ? 'Choose ' + run.picks + ' lessons' : 'Choose a lesson'} for ${last ? 'your next journey' : 'the next age'}</h2><div class="list">${left.map(l => `<button class="choice" data-do="learn" data-k="l-${esc(l.id)}" data-id="${esc(l.id)}"><b>${esc(l.name)}</b><span>${esc(l.note)}</span></button>`).join('')}</div>` : btn(go, 'finish')}
+      <details><summary>The other towns, then and today</summary>${overviewFigure(age)}
+      ${age.sites.filter(x => x !== s).map(x => `<p><strong>${esc(x.name)}</strong>, today ${esc(x.today)}. ${esc(x.fate)}</p>`).join('')}</details>
+      <details><summary>Sources</summary><ul>${R.sources.map(l => `<li><a href="${esc(safe(l.u))}" target="_blank" rel="noopener noreferrer">${esc(l.t)}</a></li>`).join('')}</ul></details>`;
   }
   const posterOrTown = (age, s) => { if (s) setMap(s.close, '', [pt(s.close, 'town')], 4 / 3); else posterMap(age); };
 
@@ -459,11 +486,11 @@
     posterMap(E.ageOf(run));
     const journey = run.history.map(h => {
       const age = AGES().find(a => a.id === h.age), s = age && age.sites.find(x => x.id === h.site);
-      return `<li><b>${esc(s ? s.name : h.site)}</b>${esc(RESULTS[h.result])}<br><span class="small">${h.families} families, ${h.score} points</span></li>`;
+      return `<li><b>${esc(s ? s.name : h.site)}</b>${esc(RESULTS[h.result])}<br><span class="small">${h.families} families, ${h.score} points</span>${age ? `<br><span class="small">In history, ${esc(age.sites.find(x => x.id === age.reveal.winner).name)}: ${esc(age.reveal.reason.charAt(0).toLowerCase() + age.reveal.reason.slice(1))}</span>` : ''}</li>`;
     }).join('');
     const b = best(run.score);
     return `<h2 tabindex="-1">${won ? 'You won' : 'You lost'}</h2>
-      <p>${won ? 'Your people found their places.' : 'Your emergency settlement did not last.'}</p>
+      <p>${won ? 'Three ages, three shores. You settled people where the reasons were good.' : 'Your emergency settlement did not last.'}</p>
       <p><span class="score">${run.score}</span> points. Best on this device ${b}.</p>
       <ul class="journey">${journey}</ul>
       ${run.lessons.length ? `<h3>Lessons learned</h3><ul>${run.lessons.map(l => `<li><b>${esc(l.name)}</b>. ${esc(l.note)}</li>`).join('')}</ul>` : ''}
@@ -475,17 +502,17 @@
   function render() {
     const run = state.run;
     let screen = ui.start || !run ? 'start' : state.card && run.report ? 'result' : run.phase;
-    const key = screen + (run && run.dilemma ? '?' : '') + (run ? ':' + run.age + ':' + run.turn + ':' + run.site : '');
+    const key = screen + (run && run.dilemma ? '?' : '') + (screen === 'mission' && untold(run) ? '!' : '') + (run ? ':' + run.age + ':' + run.turn + ':' + run.site : '');
     const changed = ui.screen !== key;
     const focused = panel.contains(document.activeElement) || stage.contains(document.activeElement) ? document.activeElement.dataset : null;
     const fk = focused && (focused.k || focused.id);
     const inStage = focused && !focused.k;
-    const open = panel.querySelector('details')?.open;
+    const open = [...panel.querySelectorAll('details')].map(d => d.open);
     if (changed) { ui.build = false; ui.today = false; ui.spot = null; }
-    app.dataset.screen = screen === 'result' || screen === 'fallen' ? 'turn' : screen === 'camp' || screen === 'mission' ? 'choose' : screen;
+    app.dataset.screen = screen === 'mission' && untold(run) ? 'intro' : screen === 'result' || screen === 'fallen' ? 'turn' : screen === 'camp' || screen === 'mission' ? 'choose' : screen;
     const draw = { start: startScreen, mission: missionScreen, choose: chooseScreen, camp: chooseScreen, turn: turnScreen, result: resultScreen, fallen: fallenScreen, reveal: revealScreen, over: overScreen }[screen];
     panel.innerHTML = draw(run);
-    if (open && !changed) panel.querySelector('details').open = true;
+    if (!changed) panel.querySelectorAll('details').forEach((d, i) => { d.open = !!open[i]; });
     for (const p of stage.querySelectorAll('.pin')) p.setAttribute('aria-pressed', String(p.dataset.id === (p.matches('.spot') ? ui.spot : ui.sel)));
     fit();
     for (const f of panel.querySelectorAll('.shot, .over')) {
@@ -513,7 +540,7 @@
     return a[0] | 0;
   }
   function apply(run) { state.run = run; }
-  function begin(run) { state = { run, card: null }; Object.assign(ui, { start: false, sel: null, screen: '', mapKey: '' }); }
+  function begin(run) { state = { run, card: null, told: null }; Object.assign(ui, { start: false, sel: null, screen: '', mapKey: '' }); }
 
   const DO = {
     new() { begin(E.newRun(seed())); },
@@ -523,13 +550,16 @@
     pin(id) { ui.sel = id; },
     scout() { apply(E.scout(state.run, ui.sel)); },
     settle() { apply(E.chooseSite(state.run, ui.sel)); ui.sel = null; },
-    spot(id) { // a tap sends one family; the card below can take it back
-      const p = E.spots(state.run).find(x => x.id === id);
+    spot(id) { // tap to send a family, tap a full place (or with nobody free) to take them back
+      const r = state.run, p = E.spots(r).find(x => x.id === id);
       ui.spot = id;
-      ui.build = p.kind === 'build' && p.open.ok;
-      if (p.kind !== 'build') apply(E.put(state.run, id));
+      ui.build = false;
+      if (p.here && !p.open.ok) { let q = r; while (q.place[id]) q = E.take(q, id); apply(q); }
+      else if (p.kind === 'build') ui.build = p.open.ok;
+      else apply(E.put(r, id));
     },
-    more() { DO.spot(ui.spot); },
+    more() { if (E.spots(state.run).find(x => x.id === ui.spot).kind === 'build') ui.build = true; else apply(E.put(state.run, ui.spot)); },
+    told() { state.told = state.run.seed + ':' + state.run.age; },
     less() { apply(E.take(state.run, ui.spot)); },
     clear() { let r = state.run; for (const id in r.place) while (r.place[id]) r = E.take(r, id); apply(r); },
     work(id) { apply(E.put(state.run, 'build', id)); ui.build = false; },
@@ -560,6 +590,8 @@
     }
   });
 
+  panel.addEventListener('toggle', e => { const f = e.target.querySelector?.('.over'); if (e.target.open && f) layoutLabels(f, f); }, true);
+
   let queued = 0;
   addEventListener('resize', () => { cancelAnimationFrame(queued); queued = requestAnimationFrame(() => render()); });
 
@@ -574,7 +606,7 @@
     if (!s) {
       try { const j = JSON.parse(localStorage.getItem(KEY)); if (valid(j)) s = j; } catch (e) { /* ignore a broken save */ }
     }
-    if (s) state = { run: s.run, card: s.card || null };
+    if (s) state = { run: s.run, card: s.card || null, told: s.told };
     ui.start = !hot;
     render();
     document.fonts?.ready.then(() => render());

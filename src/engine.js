@@ -5,7 +5,7 @@
 
   const TRIPS = 2, CAMP_TURNS = 4, START = 4, MOST = 7;
   const RULES = {
-    goal: 25,          // stability that settles the town
+    goal: 25,          // stability that settles the town, unless the age sets its own
     cap: 9,            // food and water a town can store
     friends: 8,        // neighbours from here on help stability
     dilemmas: [3, 6, 9, 12],
@@ -14,7 +14,7 @@
     grow: 2,           // threats get 1 stronger every so many turns
   };
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-  const LIMIT = { neighbours: 8, food: 9, water: 9, guard: 12, shelter: 9 }; // no threat is impossible to meet
+  const LIMIT = { neighbours: 8, food: 9, water: 9 };
 
   const ages = () => root.AGES || [];
   const ageOf = r => ages()[r.age];
@@ -116,13 +116,25 @@
     const y = ageOf(r).years;
     return {
       families: r.families, idle: idle(r), food: r.food, water: r.water, goods: r.goods, spare: spare(r), neighbours: r.neighbours,
-      stability: r.stability, goal: RULES.goal, patience: r.patience, patienceMax: camp(r) ? 0 : missionOf(r).patience, ...strength(r),
+      stability: r.stability, goal: goalOf(r), patience: r.patience, patienceMax: camp(r) ? 0 : missionOf(r).patience, ...strength(r),
       cap: RULES.cap + total(r, 'cap'), turn: r.turn, campTurns: CAMP_TURNS, year: y.from + (r.turn - 1) * y.step,
     };
   }
 
   // --- threats -----------------------------------------------------------------
+  /** The most guard or shelter this town can ever have: everything built, every watch manned. */
+  function reach(r, test) {
+    const s = siteOf(r), list = ageOf(r).works.filter(w => !w.sites || w.sites.includes(s.id));
+    return s.base[test] + list.reduce((n, w) => n + (w.gives[test] || 0), 0) + s.spots.reduce((n, p) => n + (p.kind === 'watch' ? p.room * (p.gives[test] || 0) : 0), 0);
+  }
+  const goalOf = r => ageOf(r).goal || RULES.goal;
+  const edge = r => camp(r) ? -1 : missionOf(r).threat + (ageOf(r).threat || 0); // added to every threat
+  /** No threat may ask for more than the town can reach, with one to spare. */
+  const limit = (r, test) => LIMIT[test] || reach(r, test) - 1;
+  const fixedFor = r => camp(r) ? [] : (ageOf(r).fixed || []).filter(f => !f.sites || f.sites.includes(r.site));
   function nextThreat(r, t) {
+    const event = fixedFor(r).find(f => f.turn === t);
+    if (event) { const th = ageOf(r).threats[event.id]; return { id: event.id, power: clamp(th.power + edge(r), 1, limit(r, th.tests)) }; }
     const a = ageOf(r), s = siteOf(r), last = r.queue.length ? r.queue[r.queue.length - 1].id : null;
     const pool = Object.entries(s.threats).filter(([k]) => k !== last && (t > 1 || a.threats[k].boon));
     let n = rand(r) * pool.reduce((m, p) => m + p[1], 0), id;
@@ -130,8 +142,8 @@
     const th = a.threats[id];
     if (th.boon) return { id };
     const step = th.tests === 'neighbours' ? 5 : RULES.grow;
-    const power = th.power + Math.floor((t - 1) / step) + (camp(r) ? -1 : missionOf(r).threat);
-    return { id, power: clamp(power, 1, LIMIT[th.tests]) };
+    const power = th.power + Math.floor((t - 1) / step) + edge(r);
+    return { id, power: clamp(power, 1, limit(r, th.tests)) };
   }
   const lead = r => (camp(r) ? 1 : missionOf(r).lead) + total(r, 'lead');
   function fill(r) { // threats are fixed as soon as they can be seen
@@ -140,6 +152,21 @@
   function forecast(r) {
     const a = ageOf(r);
     return r.queue.slice(r.turn - 1, r.turn - 1 + lead(r)).map((q, i) => ({ ...a.threats[q.id], id: q.id, power: q.power, turnsAway: i }));
+  }
+
+  /** A great event of the time, seen up to four turns ahead. */
+  function omen(r) {
+    const f = fixedFor(r).find(x => x.turn - r.turn >= lead(r) && x.turn - r.turn <= 4);
+    if (!f) return null;
+    const th = ageOf(r).threats[f.id];
+    return { ...th, id: f.id, turnsAway: f.turn - r.turn, power: clamp(th.power + edge(r), 1, limit(r, th.tests)) };
+  }
+  /** What raises the value a threat is measured against: [{name, add, cost?, id}]. */
+  function helps(r, test) {
+    const out = [];
+    for (const p of spots(r)) if (p.gives[test] && p.here < p.room && (!p.friendly || r.neighbours >= p.friendly)) out.push({ id: p.id, name: p.name, add: p.gives[test] });
+    if (!camp(r)) for (const w of works(r)) { const add = (w.gives[test] || 0) + ((w.gives.income || {})[test] || 0); if (add && !w.built && !w.planned) out.push({ id: w.id, name: w.name, add, cost: w.cost }); }
+    return out;
   }
 
   // --- end of turn ---------------------------------------------------------------
@@ -213,7 +240,7 @@
     if (r.families < 2) return fall(r, 'empty');
     if (camp(r)) { if (r.turn >= CAMP_TURNS) { r.result = 'rebuilt'; return close(r); } }
     else {
-      if (r.stability >= RULES.goal) return settle(r);
+      if (r.stability >= goalOf(r)) return settle(r);
       if (r.patience <= 0) return fall(r, 'recalled');
     }
     r.turn++;
@@ -243,7 +270,7 @@
     r.dilemma = null;
     if (r.families < 2) return fall(r, 'empty');
     if (!camp(r) && r.patience <= 0) return fall(r, 'recalled');
-    if (r.stability >= RULES.goal) return settle(r);
+    if (!camp(r) && r.stability >= goalOf(r)) return settle(r);
     return r;
   }
 
@@ -363,7 +390,7 @@
 
   const api = {
     RULES, TRIPS, CAMP_TURNS, newRun, offers, chooseMission, trips, known, scout, likely, chooseSite,
-    view, spots, works, can, put, take, forecast, outlook, dilemmaOf, canDecide, decide,
+    view, spots, works, can, put, take, forecast, omen, helps, reach, outlook, dilemmaOf, canDecide, decide,
     endTurn: r => r.phase === 'turn' && !r.dilemma ? endRaw(copy(r)) : r,
     fallOptions, onFall, lessonsLeft, learn, finishAge, ageOf, siteOf, missionOf,
     raw: { copy, put: putRaw, end: endRaw },

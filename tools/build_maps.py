@@ -6,7 +6,7 @@
 Coastlines that have moved since (silted lagoons, drained lakes, landfill)
 are redrawn by hand below. They are reconstructions, not surveys.
 """
-import json, os, sys
+import json, math, os, sys
 from functools import partial
 from multiprocessing import get_context
 from relief import Map
@@ -51,8 +51,11 @@ def cadiz_gulf(m, rivers=True):
 
 
 def thames(m):
-    m.tidy(3, river_km2=.25 if m.width < 16 else None)
+    m.tidy(3, river_km2=.03 if m.width < 10 else .25 if m.width < 16 else None)
     m.flood([(1.09, 51.375), (1.18, 51.385), (1.24, 51.345), (1.31, 51.325), (1.40, 51.33), (1.41, 51.27), (1.34, 51.265), (1.27, 51.31), (1.20, 51.335), (1.11, 51.345)], shallow=.6, wobble=.8)
+    if m.width < 10:  # modern bridges cut the river, and the Roman Thames was wider
+        m.flood([(-0.128, 51.4985), (-0.1265, 51.5065), (-0.118, 51.5103), (-0.104, 51.5113), (-0.095, 51.5105), (-0.0877, 51.5092), (-0.0755, 51.5067), (-0.062, 51.5045),
+                 (-0.062, 51.5020), (-0.0755, 51.5040), (-0.0877, 51.5066), (-0.095, 51.5080), (-0.104, 51.5087), (-0.114, 51.5075), (-0.1185, 51.5045), (-0.1205, 51.4985)], shallow=.6, wobble=.05)
     m.land([(1.322, 51.303), (1.336, 51.303), (1.346, 51.293), (1.343, 51.279), (1.325, 51.278), (1.316, 51.290)], 12, .12)
     for d in ([(-0.026, 51.4975), (-0.026, 51.5075), (-0.009, 51.5065), (-0.009, 51.4975)], [(0.004, 51.5045), (0.004, 51.512), (0.075, 51.5115), (0.075, 51.5035)], [(-0.052, 51.494), (-0.052, 51.5025), (-0.037, 51.5025), (-0.037, 51.494)], [(-0.07, 51.56), (-0.07, 51.66), (0.01, 51.66), (-0.01, 51.56)]):
         m.dry(pts=d)
@@ -63,7 +66,7 @@ def thames(m):
 def cape(m):
     m.tidy(3)
     m.flood([(17.962, -33.045), (17.972, -33.050), (18.003, -33.012), (18.000, -33.0035), (17.988, -33.008)], shallow=.2)  # modern ore jetty
-    m.flood([(18.409, -33.890), (18.4195, -33.9035), (18.4275, -33.9165), (18.4395, -33.9215), (18.4555, -33.9235), (18.478, -33.907), (18.47, -33.88), (18.43, -33.88)], shallow=.3)
+    m.flood([(18.409, -33.890), (18.4195, -33.9035), (18.4275, -33.9165), (18.4395, -33.9215), (18.4555, -33.9235), (18.478, -33.907), (18.47, -33.88), (18.43, -33.88)], shallow=.3, wobble=.22)
 
 
 # --- the maps ---------------------------------------------------------------
@@ -122,11 +125,77 @@ BOARD = {
     'gadir': dict(view=dict(lon=-6.225, lat=36.535, width=24, exag=3, lush=.4, smooth=.05), edit=lambda m: cadiz_gulf(m, False), pts=dict(
         build=(-6.293, 36.539), water=(-6.265, 36.503), watch=(-6.232, 36.462), boats=(-6.235, 36.610), fish=(-6.318, 36.490), market=(-6.235, 36.555),
         elders=(-6.162, 36.628), ship=(-6.285, 36.578))),
+    'rutupiae': dict(view=dict(lon=1.315, lat=51.298, width=15, exag=6, lush=.75, smooth=.08), edit=thames, pts=dict(
+        build=(1.337, 51.2825), water=(1.323, 51.301), boats=(1.285, 51.270), field=(1.262, 51.293), fish=(1.285, 51.325), market=(1.354, 51.300), elders=(1.345, 51.350),
+        watch=(1.343, 51.262), ship=(1.375, 51.322))),
+    'londinium': dict(view=dict(lon=-.088, lat=51.508, width=9, exag=5, lush=.75, smooth=.16), edit=thames, pts=dict(
+        build=(-0.084, 51.5138), market=(-0.101, 51.5140), water=(-0.091, 51.5275), field=(-0.126, 51.5180), bridge=(-0.091, 51.5025), elders=(-0.083, 51.4900),
+        watch=(-0.062, 51.5175), ship=(-0.069, 51.5045), fish=(-0.048, 51.5050))),
+    'verulamium': dict(view=dict(lon=-.350, lat=51.750, width=10, exag=6, lush=.75, smooth=.1), edit=lambda m: (m.tidy(), m.stream([(-0.375, 51.80), (-0.37, 51.775), (-0.349, 51.752), (-0.335, 51.738), (-0.315, 51.715), (-0.27, 51.70)], .05)), pts=dict(
+        build=(-0.357, 51.749), water=(-0.3635, 51.768), elders=(-0.335, 51.757), market=(-0.376, 51.753), ore=(-0.390, 51.765), field=(-0.385, 51.738), watch=(-0.358, 51.733),
+        fish=(-0.331, 51.740), ship=(-0.312, 51.727))),
+    'camulodunum': dict(view=dict(lon=.905, lat=51.882, width=14, exag=6, lush=.75, smooth=.1), edit=thames, pts=dict(
+        build=(0.899, 51.890), water=(0.879, 51.909), market=(0.925, 51.896), ore=(0.868, 51.893), watch=(0.845, 51.880), elders=(0.868, 51.862), field=(0.905, 51.868),
+        ship=(0.938, 51.877), fish=(0.962, 51.855))),
+    'capetown': dict(view=dict(lon=18.428, lat=-33.930, width=12, exag=1.8, lush=.5, smooth=.05), edit=cape, pts=dict(
+        build=(18.428, -33.923), water=(18.418, -33.942), field=(18.402, -33.937), market=(18.445, -33.900), ship=(18.420, -33.895), fish=(18.398, -33.889), watch=(18.390, -33.915),
+        elders=(18.474, -33.925), cattle=(18.460, -33.943), ore=(18.436, -33.955))),
+    'simonstown': dict(view=dict(lon=18.440, lat=-34.190, width=10, exag=2, lush=.35, smooth=.05), edit=cape, pts=dict(
+        build=(18.430, -34.1925), water=(18.414, -34.196), field=(18.424, -34.177), elders=(18.405, -34.172), market=(18.447, -34.183), ship=(18.468, -34.175), fish=(18.478, -34.195),
+        watch=(18.452, -34.209))),
+    'stellenbosch': dict(view=dict(lon=18.870, lat=-33.938, width=14, exag=1.8, lush=.5, smooth=.05), edit=lambda m: (cape(m), m.stream([(18.97, -33.985), (18.91, -33.955), (18.875, -33.938), (18.845, -33.942), (18.80, -33.975), (18.77, -34.02), (18.75, -34.07)], .07)), pts=dict(
+        build=(18.860, -33.934), water=(18.886, -33.941), fish=(18.836, -33.950), field=(18.850, -33.968), market=(18.838, -33.920), ship=(18.813, -33.939), elders=(18.875, -33.910),
+        watch=(18.882, -33.988), ore=(18.915, -33.948))),
+    'saldanha': dict(view=dict(lon=17.975, lat=-33.045, width=20, exag=4, lush=.25, smooth=.05), edit=cape, pts=dict(
+        build=(17.945, -33.006), water=(17.975, -32.990), cattle=(18.045, -32.998), elders=(18.055, -33.030), watch=(17.915, -33.015), ship=(17.975, -33.020), ore=(17.955, -33.045),
+        fish=(18.010, -33.055), boats=(18.030, -33.085))),
+}
+
+# Voyage maps: where the settlers of an age come from and how they travel.
+WAY = {
+    'gadir': dict(lon=(-18, 41), lat=39, pts=dict(tyre=(35.2, 33.27), goal=(-6.3, 36.9)), route=[
+        (35.0, 33.3), (32.8, 34.15), (27.5, 34.3), (22.0, 35.4), (15.5, 36.2), (11.3, 37.5), (7, 37.6), (1, 36.8), (-3, 36.1), (-5.6, 35.95), (-6.5, 36.5)]),
+    'london': dict(lon=(-13, 20), lat=47.6, pts=dict(rome=(12.5, 41.9), goal=(-0.1, 51.5)), route=[
+        (12.4, 42.0), (10.3, 43.8), (7.6, 44.6), (4.8, 45.8), (4.0, 48.0), (2.0, 50.5), (1.35, 51.2), (0.3, 51.45)]),
+    'cape': dict(lon=(-52, 122), lat=10, pts=dict(home=(4.9, 52.4), goal=(18.4, -33.9), java=(106.8, -6.1)), route=[
+        (4.2, 52.6), (1.5, 50.9), (-6, 48.5), (-16, 36), (-24, 17), (-24, 4), (-30, -12), (-26, -27), (-8, -35), (17.6, -34)],
+        on=[(18.6, -35), (30, -38), (70, -38), (95, -30), (104, -12), (105.8, -6.8)]),
 }
 
 
+def way(key):
+    """A flat map from Natural Earth's open relief picture, in Mercator, 4:3."""
+    import numpy as np
+    from PIL import Image, ImageFilter
+    from scipy import ndimage as ndi
+    Image.MAX_IMAGE_PIXELS = None
+    d, W, H = WAY[key], 1200, 900
+    tif = os.environ.get('RELIEF_CACHE', '/tmp/relief-cache') + '/ne/ne1.tif'  # NE1_50M_SR_W.tif from naturalearthdata.com
+    im = np.asarray(Image.open(tif).convert('RGB')).astype(np.float32)
+    merc = lambda la: math.degrees(math.log(math.tan(math.pi / 4 + math.radians(la) / 2)))
+    w, e = d['lon']
+    half = (e - w) * H / W / 2
+    top, bottom = merc(d['lat']) + half, merc(d['lat']) - half
+    lon = np.linspace(w, e, W)
+    my = np.linspace(top, bottom, H)
+    lat = np.degrees(2 * np.arctan(np.exp(np.radians(my))) - np.pi / 2)
+    X, Y = np.meshgrid((lon + 180) * 30 - .5, (90 - lat) * 30 - .5)
+    a = np.stack([ndi.map_coordinates(im[..., c], [Y, X], order=1, mode='grid-wrap') for c in range(3)], -1)
+    sea = ndi.gaussian_filter(((a[..., 2] > a[..., 0] + 18) & (a[..., 2] > a[..., 1] + 4)).astype(np.float32), .8)[..., None]
+    g = a.mean(-1, keepdims=True)
+    land = ((g + (a - g) * .8) / 255) ** 1.7 * np.array([222, 208, 160]) * .98
+    near = ndi.gaussian_filter(1 - sea[..., 0], 14)[..., None]
+    deep = np.array([22, 62, 98]) * (.86 + .3 * (g - 120) / 120) + np.array([40, 92, 104]) * near * .9
+    out = np.clip(land * (1 - sea) + deep * sea, 0, 255).astype(np.uint8)
+    Image.fromarray(out).filter(ImageFilter.UnsharpMask(1.5, 60, 2)).save(f'{ROOT}/way_{key}.jpg', quality=84, optimize=True, progressive=True)
+    at = lambda p: [round((p[0] - w) / (e - w) * 100, 2), round((top - merc(p[1])) / (top - bottom) * 100, 2)]
+    return dict(pts={k: at(p) for k, p in d['pts'].items()}, lines={k: [at(p) for p in d[k]] for k in ('route', 'on') if k in d})
+
+
 def build(key, draft=False):
-    """key is age, age_today, town_<id> or board_<id>."""
+    """key is age, age_today, town_<id>, board_<id> or way_<age>."""
+    if key.startswith('way_'):
+        return way(key[4:])
     board, today = key.startswith('board_'), key.endswith('_today')
     close = board or key.startswith('town_')
     d = BOARD[key[6:]] if board else CLOSE[key[5:]] if close else OVER[key.replace('_today', '')]
@@ -146,7 +215,7 @@ def build(key, draft=False):
 
 if __name__ == '__main__':
     draft = '--draft' in sys.argv
-    keys = [*OVER, *(k + '_today' for k in OVER), *('town_' + k for k in CLOSE), *('board_' + k for k in BOARD)]
+    keys = [*OVER, *(k + '_today' for k in OVER), *('town_' + k for k in CLOSE), *('board_' + k for k in BOARD), *('way_' + k for k in WAY)]
     want = [a for a in sys.argv[1:] if not a.startswith('-')] or keys
     path = f'{ROOT}/maps.js'
     data = json.loads(open(path).read().split('MAPS=', 1)[1].rstrip(';\n')) if os.path.exists(path) else {}

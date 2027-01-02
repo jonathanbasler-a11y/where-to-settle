@@ -1,7 +1,8 @@
 // Every age file must fit docs/contract.md.
 const test = require('node:test'), assert = require('node:assert/strict'), fs = require('fs'), path = require('path');
 const E = require('../src/engine.js');
-require('../src/ages/gadir.js'); require('../maps/maps.js');
+for (const a of ['gadir', 'london', 'cape']) require(`../src/ages/${a}.js`);
+require('../maps/maps.js');
 const root = path.join(__dirname, '..');
 const len = (s, max, what) => { assert.equal(typeof s, 'string', what); assert.ok(s.length > 1 && s.length <= max, `${what}: ${s.length} of ${max} characters: ${s}`); assert.ok(!/—|!/.test(s), `${what}: no dashes or exclamation marks: ${s}`); };
 const has = (o, keys, what) => { for (const k in o) assert.ok(keys.includes(k), `${what}: unknown ${k}`); };
@@ -10,6 +11,8 @@ const GIVES = { guard: 1, shelter: 1, cap: 1, lead: 1, income: ['food', 'water',
 const gives = (g, what) => { has(g, Object.keys(GIVES), what); for (const k in g) if (GIVES[k] !== 1) has(g[k], GIVES[k], what + ' ' + k); };
 
 for (const a of AGES) test(`age ${a.id}`, () => {
+  const I = a.intro; len(I.title, 36, 'intro'); I.text.forEach(t => len(t, 290, 'intro text')); assert.ok(fs.existsSync(`${root}/maps/${I.map}.jpg`)); for (const m of I.marks) assert.ok(MAPS[I.map].pts[m.at], m.at); assert.ok(MAPS[I.map].lines.route);
+  for (const f of a.fixed || []) assert.ok(a.threats[f.id] && f.turn >= 5 && f.turn <= 8);
   len(a.title, 28, 'title'); len(a.brief, 230, 'brief'); len(a.who, 40, 'who'); len(a.sponsor, 14, 'sponsor');
   for (const f of [a.map, a.map + '_today']) assert.ok(fs.existsSync(`${root}/maps/${f}.jpg`), f);
   for (const l of a.labels) assert.ok(MAPS[a.map].pts[l.at], 'label ' + l.at);
@@ -18,10 +21,10 @@ for (const a of AGES) test(`age ${a.id}`, () => {
   for (const k in a.advisors) { len(a.advisors[k].name, 14, k); len(a.advisors[k].role, 24, k); }
   assert.equal(a.sites.length, 4); assert.ok(a.sites.some(s => s.real));
   for (const s of a.sites) {
-    len(s.name, 14, 'site'); len(s.today, 32, 'today'); len(s.line, 80, s.id + ' line'); len(s.fate, 175, s.id + ' fate'); assert.ok([1, 2, 3].includes(s.hard));
+    len(s.name, 14, 'site'); len(s.today, 32, 'today'); len(s.line, 80, s.id + ' line'); len(s.fate, 190, s.id + ' fate'); assert.equal(s.story.length, 3); for (const b of s.story) { assert.ok(s.spots.some(p => p.id === b.at), `${s.id}: story about ${b.at}`); len(b.text, 160, s.id + ' story'); } assert.ok([1, 2, 3].includes(s.hard));
     assert.equal(s.views.length, 2); assert.notEqual(s.views[0].who, s.views[1].who); for (const v of s.views) { assert.ok(a.advisors[v.who]); len(v.says, 100, s.id + ' view'); }
     assert.ok(MAPS[a.map].pts[s.id]); assert.ok(fs.existsSync(`${root}/maps/${s.close}.jpg`)); assert.ok(fs.existsSync(`${root}/maps/${s.board}.jpg`));
-    const kinds = s.spots.map(p => p.kind); for (const k of ['water', 'fish', 'elders', 'watch', 'ship', 'build']) assert.ok(kinds.includes(k), s.id + ' has no ' + k);
+    const kinds = s.spots.map(p => p.kind); for (const k of ['water', 'fish', 'field', 'elders', 'watch', 'ship', 'build'].filter(x => x !== 'field' || s.id !== 'gadir')) assert.ok(kinds.includes(k), s.id + ' has no ' + k);
     for (const p of s.spots) { assert.ok(KINDS.includes(p.kind)); len(p.name, 16, p.id); assert.ok(p.room >= 1 && p.room <= 3); assert.ok(MAPS[s.board].pts[p.id], `${s.board} ${p.id}`); has(p.gives, [...GOODS, 'guard', 'shelter'], p.id); }
     assert.deepEqual(Object.keys(MAPS[s.board].pts).sort(), s.spots.map(p => p.id).sort(), 'board points and spots match');
     const pts = s.spots.map(p => MAPS[s.board].pts[p.id]); // far enough apart to tap on a phone
@@ -37,7 +40,7 @@ for (const a of AGES) test(`age ${a.id}`, () => {
   assert.ok(a.dilemmas.length >= 6);
   for (const d of a.dilemmas) { len(d.title, 26, d.id); len(d.text, 150, d.id); len(d.fact, 130, d.id); for (const k of ['a', 'b']) { len(d[k].label, 24, d.id); has(d[k].gives, GOODS, d.id); } }
   assert.equal(a.lessons.length, 3); for (const l of a.lessons) { len(l.name, 26, l.id); len(l.note, 75, l.id); gives(l.gives, l.id); }
-  const v = a.reveal; len(v.title, 32, 'reveal'); len(v.text, 260, 'reveal'); len(v.already, 170, 'already'); v.points.forEach(p => len(p, 120, 'point'));
+  const v = a.reveal; len(v.title, 32, 'reveal'); len(v.text, 300, 'reveal'); len(v.reason, 50, 'reason'); assert.ok(a.sites.some(s => s.id === v.winner)); len(v.already, 200, 'already'); v.points.forEach(p => len(p, 170, 'point'));
   for (const s of v.shots) { len(s.caption, 95, 'caption'); for (const m of s.marks) assert.ok(MAPS[s.close].lines[m.line], m.line); }
   assert.ok(v.sources.length >= 2); for (const s of v.sources) assert.match(s.u, /^https:\/\//);
 });

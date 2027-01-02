@@ -31,6 +31,7 @@ button.main:disabled { background: #e7e3d9; color: var(--soft); }
 #panel { position: relative; z-index: 3; background: var(--stone); border-radius: 18px 18px 0 0; margin-top: -16px; padding: 16px 14px 24px; flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
 [data-screen=start] #stage { height: 52vh; height: 52dvh; }
 [data-screen=turn] #stage { height: 50vh; height: 50dvh; }
+@media (max-width: 899px) { [data-screen=intro] #stage { height: min(75vw, 56vh); } }
 [data-screen=turn] #panel { padding: 10px 12px 16px; gap: 8px; }
 
 .mapbox { position: absolute; }
@@ -79,6 +80,7 @@ details li { margin-bottom: 4px; }
 .threat p { font-size: 14px; }
 .verdict { margin-top: 6px; border-radius: 8px; padding: 5px 9px; font-weight: 700; background: var(--held); color: #fff; font-size: 16px !important; }
 .verdict.bad { background: var(--hit); }
+.threat .omen { margin-top: 4px; font-weight: 700; color: #ffd28a; }
 .threat .next { margin-top: 4px; color: #d6dde3; font-size: 13px; }
 
 .stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; margin: 0; padding: 0; list-style: none; }
@@ -118,6 +120,8 @@ details li { margin-bottom: 4px; }
 .step { display: flex; align-items: center; gap: 2px; flex: none; }
 .step button { font-size: 22px; font-weight: 700; padding: 0; }
 .step b { min-width: 26px; text-align: center; }
+.pick .back { color: var(--murex); font-weight: 700; }
+.now { color: var(--murex); font-weight: 700; }
 .sum { font-size: 14px; line-height: 1.25; }
 .sum span + span::before { content: "· "; color: var(--soft); }
 .warn { color: var(--hit); font-weight: 700; }
@@ -126,7 +130,8 @@ details li { margin-bottom: 4px; }
 .bar .figs span { margin-left: 4px; }
 .bar .fig { width: 15px; height: 18px; stroke: #8b8578; }
 .bar .fig.on { fill: var(--murex); stroke: var(--murex); }
-.bar .main { min-width: 118px; }
+.bar .main { min-width: 112px; }
+.bar button:not(.main) { font-size: 14px; padding: 4px 8px; }
 
 .hardness .lev { margin-left: 8px; }
 .lev { display: inline-flex; gap: 3px; vertical-align: 1px; }
@@ -141,6 +146,12 @@ details li { margin-bottom: 4px; }
 .perks { list-style: none; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; }
 .perks li { display: flex; gap: 6px; font-size: 13px; line-height: 1.15; }
 .perks b { display: block; font-size: 14px; }
+.beats { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.beats li { display: flex; gap: 10px; }
+.beats .icon { width: 28px; height: 28px; margin-top: 2px; }
+.beats b { display: block; }
+.when { font: 800 18px/1 var(--title); color: var(--murex); }
+.mark.goal { width: 16px; height: 16px; margin: -8px; background: var(--murex); border: 3px solid #fff; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .two .card { padding: 10px; font-size: 15px; gap: 4px; }
 .why { list-style: none; padding: 0; }
