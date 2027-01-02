@@ -1,7 +1,11 @@
 // Screens. All rules live in engine.js; this file only shows a run and passes on choices.
 (function () {
   'use strict';
-  const E = globalThis.Engine, MAPS = globalThis.MAPS;
+  const MAPS = globalThis.MAPS, DeepUI = globalThis.DeepUI;
+  // The strategy campaign has its own rules (deep/engine.js). E is set to those of the run on the screen.
+  const isDeep = run => !!(run && globalThis.PATHS[run.path || 'ages']?.deep);
+  const engineOf = run => isDeep(run) ? globalThis.Deep : globalThis.Engine;
+  let E = globalThis.Engine;
   const AGES = () => globalThis.AGES || [];
   const PATHS = globalThis.PATHS, linked = r => !!E.pathOf(r).linked;
   const $ = s => document.querySelector(s);
@@ -18,13 +22,15 @@
   // where the game is kept: src/save.js
   const store = globalThis.Save.make({
     valid: s => valid(s),
-    load(s) { state = { run: s.run, card: s.card || null, told: s.told }; ui.start = s.run.phase === 'over'; ui.sel = null; ui.screen = ''; render(); },
+    load(s) { state = restore(s); ui.start = s.run.phase === 'over'; ui.sel = null; ui.screen = ''; render(); },
     change() { if (ui.up) render(); },
   });
   const save = () => store.write(state), best = store.best;
+  // tips: the hints of the strategy campaign that have been read
+  const restore = s => ({ run: s.run, card: s.card || null, told: s.told, tips: s.tips });
   function valid(s) {
     const r = s && s.run;
-    const age = r && r.v === 2 && Array.isArray(r.scouted) && PATHS[r.path || 'ages'] && E.ageOf(r);
+    const age = r && r.v === 2 && Array.isArray(r.scouted) && PATHS[r.path || 'ages'] && engineOf(r).ageOf(r);
     return !!age && (!r.site || age.sites.some(x => x.id === r.site));
   }
   // --- small drawings, light from the top left --------------------------------
@@ -53,7 +59,7 @@
   // Place the picture so it covers the stage, but keeps the points that matter in view.
   function fit() {
     const box = stage.firstElementChild;
-    if (!box) return;
+    if (!box || !stage.clientWidth) return;
     const w = stage.clientWidth, h = stage.clientHeight, ar = Number(box.dataset.ar);
     const pts = JSON.parse(box.dataset.focus);
     const xs = pts.map(p => p[0] / 100), ys = pts.map(p => p[1] / 100);
@@ -69,8 +75,9 @@
       top: place(bh, h, (Math.max(...ys) + Math.min(...ys)) / 2) + 'px',
     });
     if (box.matches('.board')) { // keep the highest spot clear of the two bars
-      const top = parseFloat(box.style.top), need = 78 - Math.min(...ys) * bh;
-      if (need > top) box.style.top = Math.min(need, 50) + 'px';
+      const top = parseFloat(box.style.top), bars = stage.querySelector('.hud')?.offsetHeight;
+      const need = (bars ? bars + 38 : 78) - Math.min(...ys) * bh; // a place may carry a badge on top
+      if (need > top) box.style.top = Math.min(need, 60) + 'px';
     }
     const at = pts[0];
     box.style.transformOrigin = at[0] + '% ' + at[1] + '%';
@@ -82,6 +89,7 @@
   function seatNames(spots, view) {
     const over = (a, b) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
     const body = spots.map(s => s.town ? [s.x - 26, s.y - 28, s.x + 26, s.y + 37] : [s.x - 21, s.y - 21, s.x + 21, s.y + 32]);
+    const taken = [...body, ...spots.filter(s => s.badge).map(s => [s.x - s.badge / 2, s.y - 35, s.x + s.badge / 2, s.y - 19])];
     const inside = r => r[0] >= view[0] && r[2] <= view[2] && r[1] >= view[1] && r[3] <= view[3];
     const names = spots.map((s, i) => {
       const seats = [], [left, top, right, low] = body[i];
@@ -94,7 +102,7 @@
           [s.x - w * .8, low + 1, 'right'], [s.x - w * .2, low + 1, 'left'], [s.x - w * .8, top - h - 1, 'right'], [s.x - w * .2, top - h - 1, 'left'],
         ].forEach(([l, t, align]) => seats.push({ r: [l, t, l + w, t + h], align, lines }));
       });
-      for (const c of seats) c.bad = body.reduce((n, b) => n + over(c.r, b) * 3, 0) + (inside(c.r) ? 0 : 1e4 + 1e6 / (1 + over(c.r, view)));
+      for (const c of seats) c.bad = taken.reduce((n, b) => n + over(c.r, b) * 3, 0) + (inside(c.r) ? 0 : 1e4 + 1e6 / (1 + over(c.r, view)));
       return { i, seats, free: seats.filter(c => !c.bad) };
     });
     const got = [];
@@ -145,7 +153,7 @@
         // two lines: as narrow as the best place to break the name allows
         const cut = words.slice(1).map((_, i) => Math.max(words.slice(0, i + 1).join(' ').length, words.slice(i + 1).join(' ').length));
         const two = cut.length ? Math.ceil(one[0] * Math.min(...cut) / lab.textContent.length) + 5 : 0;
-        return { el, lab, x, y, two, town: el.matches('.town'), sizes: two ? [one, wide(lab, two)] : [one] };
+        return { el, lab, x, y, two, town: el.matches('.town'), badge: el.querySelector('.badge')?.offsetWidth, sizes: two ? [one, wide(lab, two)] : [one] };
       });
       seatNames(spots, view).forEach((c, i) => {
         const s = spots[i];
@@ -237,19 +245,29 @@
     '<path d="M4 24h16v14H4z" fill="#f3ead6"/><path d="M13 24h7v14h-7z" fill="#c4b595"/><path d="M1 25l6-10h10l6 10z" fill="#b65a36"/><path d="M17 15l6 10H12z" fill="#823a20"/><path d="M26 28h15v12H26z" fill="#f3ead6"/><path d="M34 28h7v12h-7z" fill="#c4b595"/><path d="M23 29l6-10h9l6 10z" fill="#b65a36"/><path d="M38 19l6 10H33z" fill="#823a20"/>',
     '<path d="M17 8h13v20H17z" fill="#f3ead6"/><path d="M24 8h6v20h-6z" fill="#c4b595"/><path d="M14 10l9.500-8L33 10z" fill="#b65a36"/><path d="M4 18h13v14H4zM30 18h13v14H30z" fill="#f3ead6"/><path d="M1 19l5-8h9l5 8zM27 19l5-8h9l5 8z" fill="#a14e2d"/><path d="M1 28h5v-3h5v3h5v-3h5v3h5v-3h5v3h5v-3h5v3h5v14H1z" fill="#d9cdb4"/><path d="M19 42v-7a4.500 4.500 0 0 1 9 0v7z" fill="#4a3526"/>',
   ];
-  function boardMap(run, active) {
+  /** extra: what a mode adds to a place: {badge, shut, say}. */
+  function boardMap(run, active, extra) {
     const site = E.siteOf(run), list = E.spots(run), v = E.view(run);
     const html = list.map(p => {
       const town = p.kind === 'build', stage3 = Math.min(2, Math.floor(v.stability / v.goal * 3));
-      const say = `${p.name}, ${p.here} of ${p.room} places taken` + (p.open.ok || p.here >= p.room ? '' : ', ' + p.open.why);
-      const shut = !p.open.ok && !p.here && v.idle > 0;
+      const more = extra ? extra(p) : {};
+      const say = more.say || `${p.name}, ${p.here} of ${p.room} places taken` + (p.open.ok || p.here >= p.room ? '' : ', ' + p.open.why);
+      const shut = extra ? more.shut : !p.open.ok && !p.here && v.idle > 0;
       return `<button class="pin spot${town ? ' town' : ''}${shut ? ' shut' : ''}" ${xy(pt(site.board, p.id))} data-do="spot" data-id="${esc(p.id)}" aria-pressed="false" ${active ? '' : 'disabled'} aria-label="${esc(say)}">
         <span class="tok">${town ? svg(TOWN[stage3], 'icon', '0 0 46 46') : icon(p.icon || KIND[p.kind])}</span>
         <span class="figs">${Array.from({ length: p.room }, (_, i) => figure(i < p.here)).join('')}</span>
+        ${more.badge ? `<span class="badge">${esc(more.badge)}</span>` : ''}
         <span class="lab">${esc(p.name)}</span></button>`;
     }).join('');
     setMap(site.board, html, list.map(p => pt(site.board, p.id)), 6 / 5, 'board');
     stage.querySelector('.hud')?.remove();
+  }
+
+  function boardHud(html, cls = '') {
+    const el = document.createElement('div');
+    el.className = 'hud ' + cls;
+    el.innerHTML = html;
+    stage.append(el);
   }
 
   // Two bars race each other: stability and the patience of whoever sent you.
@@ -259,12 +277,9 @@
       const low = Math.max(0, Math.min(now, now + change)), high = Math.min(max, Math.max(now, now + change));
       return `<div class="meter ${k}">${icon(k)}<span>${name}</span><b>${text}</b><div class="track"><i style="width:${low / max * 100}%"></i><i class="${change < 0 ? 'loss' : 'gain'}" style="width:${(high - low) / max * 100}%"></i></div></div>`;
     };
-    const el = document.createElement('div');
-    el.className = 'hud';
-    el.innerHTML = run.mode === 'camp'
+    boardHud(run.mode === 'camp'
       ? bar('Hold out', 'stability', v.turn - 1, v.campTurns, 1, `turn ${v.turn} of ${v.campTurns}`)
-      : bar('Stability', 'stability', v.stability, v.goal, d, `${v.stability} of ${v.goal}`) + bar(esc(E.ageOf(run).sponsor) + '’s patience', 'patience', v.patience, v.patienceMax, pd, v.patience);
-    stage.append(el);
+      : bar('Stability', 'stability', v.stability, v.goal, d, `${v.stability} of ${v.goal}`) + bar(esc(E.ageOf(run).sponsor) + '’s patience', 'patience', v.patience, v.patienceMax, pd, v.patience));
   }
 
   function posterMap(age) {
@@ -274,18 +289,23 @@
   // --- screens ---------------------------------------------------------------
   const btn = (label, action, cls = 'main', extra = '') => `<button class="${cls}" data-do="${action}" data-k="${action}" ${extra}>${label}</button>`;
 
+  // the strategy campaign comes first, and beside it the older one needs to say that it is the easy one
+  const LABELS = { phoenicia: { name: 'The Phoenicians: easy', kind: 'Easy campaign' } };
+  const pathName = run => (LABELS[run.path] || E.pathOf(run)).name;
+  const ways = () => Object.entries(PATHS).sort((a, b) => !!b[1].deep - !!a[1].deep);
   function startScreen() {
     const run = state.run, saved = !!run && run.phase !== 'over', wait = !saved && store.where === 'looking';
     posterMap(AGES()[0]);
     const choice = ([id, p]) => {
       const b = best(id, 0);
-      return `<button class="choice" data-do="new" data-k="new-${id}" data-id="${id}" ${wait ? 'disabled' : ''}><span class="kind">${esc(p.kind)}</span><b>${esc(p.name)}</b><span>${esc(p.line)}</span>${b ? `<span class="terms">Best score ${b}</span>` : ''}</button>`;
+      const label = { ...p, ...LABELS[id] };
+      return `<button class="choice" data-do="new" data-k="new-${id}" data-id="${id}" ${wait ? 'disabled' : ''}><span class="kind">${esc(label.kind)}</span><b>${esc(label.name)}</b><span>${esc(p.line)}</span>${b ? `<span class="terms">Best score ${b}</span>` : ''}</button>`;
     };
     return `<h1 tabindex="-1">Where to Settle</h1>
       <p>Lead a few families to real coasts of the past. Choose where to settle, and make each town stable before your sponsor loses patience.</p>
-      ${saved ? btn(`Continue: ${esc(E.pathOf(run).name)}, ${esc(chapterName(run))}`, 'continue') + '<h3>Or start a new journey</h3><p class="small">It replaces the one you are in.</p>' : ''}
+      ${saved ? btn(`Continue: ${esc(pathName(run))}, ${esc(chapterName(run))}`, 'continue') + '<h3>Or start a new journey</h3><p class="small">It replaces the one you are in.</p>' : ''}
       ${wait ? '<p><strong>Looking for your saved game…</strong></p>' : ''}
-      <div class="list">${Object.entries(PATHS).map(choice).join('')}</div>
+      <div class="list">${ways().map(choice).join('')}</div>
       <details><summary>How to play</summary><ul>
         <li>Pick a mission: safe or bold.</li>
         <li>Choose one of four real towns. Two scouting trips show you what two of them offer.</li>
@@ -294,7 +314,7 @@
         <li>Stability grows when everyone is fed, threats are held, you build, and the neighbours are friends.</li>
         <li>Patience drops every turn. Shipping goods wins some back.</li>
         <li>In the campaign, every town you settle sends something to the next ones, as long as you stay in touch.</li>
-      </ul></details>
+      </ul><p><b>The deep campaign</b> has seasons instead of turns. Your families have trades, ships carry goods to other harbours, and Tyre, the locals and the Greeks all ask for things. Plan several seasons ahead.</p></details>
       <div class="row"><claude-share></claude-share><claude-comment></claude-comment></div>
       <p class="small">${KEPT[store.where]} Idea from the map puzzles by Tomas Pueyo. Relief maps drawn for this game.</p>`;
   }
@@ -304,7 +324,7 @@
   }
   function another() {
     const o = store.other;
-    return o ? `<div class="card other"><p><strong>There is another game in your account:</strong> ${esc(E.pathOf(o.run).name)}, ${esc(chapterName(o.run))}.</p><div class="row">${btn('Go on with that one', 'other', '')}${btn('Keep this one', 'keep', '')}</div></div>` : '';
+    return o ? `<div class="card other"><p><strong>There is another game in your account:</strong> ${esc(pathName(o.run))}, ${esc(chapterName(o.run))}.</p><div class="row">${btn('Go on with that one', 'other', '')}${btn('Keep this one', 'keep', '')}</div></div>` : '';
   }
 
   ICONS.sail = '<path d="M12 2v17" stroke="#4a3526" stroke-width="2"/><path d="M13 3c6 4 8 9 8 13h-8z" fill="#8c1d5a"/><path d="M11 6c-4 3-6 7-7 10h7z" fill="#c9bc9f"/><path d="M2 18h20c-2 4-5 5-10 5S4 22 2 18z" fill="#8a5a35"/>';
@@ -353,7 +373,7 @@
   const gifts = run => E.links(run).filter(t => t.gift);
   function giftList(run) {
     const list = gifts(run);
-    return list.length ? `<div class="gifts"><h3>Help from your towns</h3><ul>${list.map(t => `<li><b>${esc(t.name)}</b>: ${esc(t.gift.name)}. ${esc(t.gift.note)}.</li>`).join('')}</ul></div>` : '';
+    return list.length ? `<div class="gifts"><h3>${isDeep(run) ? 'Towns you can trade with' : 'Help from your towns'}</h3><ul>${list.map(t => `<li><b>${esc(t.name)}</b>: ${esc(t.gift.name)}. ${esc(t.gift.note)}.</li>`).join('')}</ul></div>` : '';
   }
 
   function introScreen(run) {
@@ -383,7 +403,7 @@
       <h3>Choose your mission</h3>
       <div class="list">${list.map((m, i) => `<button class="choice" data-do="mission" data-k="m-${esc(m.id)}" data-id="${esc(m.id)}">
         <span class="kind">${list.length < 2 ? 'The only offer' : i ? 'Bold' : 'Safe'} ${level(m.tier, 'Difficulty')}</span><b>${esc(m.name)}</b><span>${esc(m.text)}</span>
-        <span class="terms">${icon('patience')} Patience ${m.patience}<br>${icon('guard')} ${m.threat < 0 ? 'Weaker threats' : m.threat ? 'Stronger threats' : 'Normal threats'}, seen ${m.lead > 1 ? m.lead + ' turns' : '1 turn'} ahead<br>${icon('stability')} Reward: ${m.reward} lesson${m.reward > 1 ? 's' : ''}, ${70 + (m.tier - 1) * 50} points or more</span></button>`).join('')}</div>
+        <span class="terms">${icon('patience')} ${isDeep(run) ? 'Tyre’s patience' : 'Patience'} ${m.patience}<br>${icon('guard')} ${m.threat < 0 ? 'Weaker threats' : m.threat ? 'Stronger threats' : 'Normal threats'}${isDeep(run) ? '' : `, seen ${m.lead > 1 ? m.lead + ' turns' : '1 turn'} ahead`}<br>${icon('stability')} Reward: ${m.reward} lesson${m.reward > 1 ? 's' : ''}, ${70 + (m.tier - 1) * 50} points or more</span></button>`).join('')}</div>
       ${run.standing > 1 ? '<p class="small">You did well, so bolder missions are open to you.</p>' : ''}`;
   }
 
@@ -391,11 +411,15 @@
     const age = E.ageOf(run), camp = run.phase === 'camp';
     overviewMap(age, run);
     const s = age.sites.find(x => x.id === ui.sel);
-    const perk = p => p.kind === 'build' || p.kind === 'ship' ? '' : `<li>${icon(p.icon || KIND[p.kind])}<span><b>${esc(p.name)}</b>${p.room > 1 ? p.room + ' families, each ' : '1 family, '}${esc(gainText(p.gives))}${p.friendly ? `. Needs goodwill ${p.friendly}` : ''}</span></li>`;
+    const deep = isDeep(run), trade = s && deep ? tradeOf(age.id, s.id) : null;
+    const yields = p => !deep ? (p.room > 1 ? p.room + ' families, each ' : '1 family, ') + gainText(p.gives) + (p.friendly ? `. Needs goodwill ${p.friendly}` : '')
+      : plural(p.room, 'family', 'families') + ': ' + deepGives(age.id, s.id, p) + (p.friendly && (p.kind === 'field' || p.kind === 'water') ? `. Needs locals ${p.friendly}` : '');
+    const perk = p => p.kind === 'build' || p.kind === 'ship' ? '' : `<li>${icon(p.icon || KIND[p.kind])}<span><b>${esc(p.name)}</b>${esc(yields(p))}</span></li>`;
     const card = s ? `<article class="card" aria-live="polite">
         <div><h3>${esc(s.name)}</h3><p class="today">Today ${esc(s.today)}</p></div>
         <p>${esc(s.line)}</p>
-        ${linked(run) && !camp && s.gift && E.ahead(run) ? `<p class="gift">If it holds, it helps your later towns. <b>${esc(s.gift.name)}:</b> ${esc(s.gift.note)}.</p>` : ''}
+        ${!deep && linked(run) && !camp && s.gift && E.ahead(run) ? `<p class="gift">If it holds, it helps your later towns. <b>${esc(s.gift.name)}:</b> ${esc(s.gift.note)}.</p>` : ''}
+        ${trade && E.ahead(run) ? `<p class="gift">If it holds, your later towns can trade with it. <b>${esc(trade.name)}:</b> ${esc(trade.gives)} for ${esc(trade.wants)}.</p>` : ''}
         ${E.known(run, s.id) ? `<div class="views">${s.views.map(v => `<p><b>${esc(age.advisors[v.who].name)}, ${esc(age.advisors[v.who].role)}</b>“${esc(v.says)}”</p>`).join('')}</div>
         <p class="hardness"><strong>Hard to hold</strong> ${level(s.hard, 'Difficulty')}</p>
         <p><strong>Likely trouble:</strong> ${esc(E.likely(run, s.id).join(', '))}</p>
@@ -408,6 +432,16 @@
       : `<p class="small">Mission: ${esc(E.missionOf(run).name)}. ${esc(age.who)}, around ${year(age.years.from)}.</p>`;
     return `<h2 tabindex="-1">${camp ? 'Find shelter' : 'Where will you settle?'}</h2>
       ${tripLine(run)}${s ? card + intro : intro + card}`;
+  }
+
+  const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
+  const siteData = (ageId, site) => globalThis.DEEP_DATA?.chapters[ageId]?.sites[site] || {};
+  const tradeOf = (ageId, site) => siteData(ageId, site).trade;
+  const ORE = { cyprus: 'copper', gadir: 'silver' };
+  /** What a place offers in the strategy campaign, in words. */
+  function deepGives(ageId, site, p) {
+    const ore = (siteData(ageId, site).ware || {})[p.id] || ORE[ageId] || 'timber';
+    return { water: 'water', field: 'grain in spring, wood other times', fish: 'fish', ore, market: 'trade goods', elders: 'win over the locals', watch: 'guard and shelter' }[p.kind] || '';
   }
 
   function helpLine(run, test, word) {
@@ -562,10 +596,12 @@
   function revealScreen(run) {
     const age = E.ageOf(run), s = E.siteOf(run) || age.sites.find(x => x.id === run.fell[run.fell.length - 1]), R = age.reveal;
     posterOrTown(age, s);
-    const h = run.history[run.history.length - 1], years = (h.turns - 1) * age.years.step;
+    // a strategy turn is a season, four of them to a year
+    const h = run.history[run.history.length - 1], years = isDeep(run) ? Math.max(1, Math.floor(h.turns / 4)) : (h.turns - 1) * age.years.step;
+    const long = `Stable after ${isDeep(run) ? plural(h.turns, 'season', 'seasons') : h.turns + ' turns'}, about ${plural(years, 'year', 'years')}, with ${h.families} families.`;
     const yours = {
-      thriving: `Stable after ${h.turns} turns, about ${years} years, with ${h.families} families. Nobody was lost.`,
-      steady: `Stable after ${h.turns} turns, about ${years} years, with ${h.families} families.`,
+      thriving: long + ' Nobody was lost.',
+      steady: long,
       rebuilt: `Your emergency settlement held out with ${h.families} families.`,
       moved: 'Your people moved on and joined others.',
     }[run.result];
@@ -573,7 +609,7 @@
     const safe = u => /^https?:\/\//.test(u) ? u : '#';
     const beat = b => { const p = s.spots.find(x => x.id === b.at); return `<li>${icon(p.icon || KIND[p.kind])}<span><b>${esc(p.name)}</b>${esc(b.text)}</span></li>`; };
     const go = last ? 'See your whole story' : linked(run) ? `Sail on: ${esc(next.title)}` : `Sail on to ${year(next.years.from)}`;
-    const word = !joined || last ? '' : joined.gift ? `${s.name} stays in touch and helps your later towns. ${joined.gift.name}: ${joined.gift.note}.` : `${s.name} stays in touch, but it is too small to send anything yet.`;
+    const word = !joined || last ? '' : isDeep(run) ? `${s.name} stays in touch. Your later towns can sail there to trade. ${joined.gift.name}: ${joined.gift.note.charAt(0).toLowerCase() + joined.gift.note.slice(1)}.` : joined.gift ? `${s.name} stays in touch and helps your later towns. ${joined.gift.name}: ${joined.gift.note}.` : `${s.name} stays in touch, but it is too small to send anything yet.`;
     return `<h2 tabindex="-1">${RESULTS[run.result]}</h2>
       <p>${esc(yours)}${h.score ? ` <strong>${h.score} points.</strong>` : ''}</p>
       ${word ? `<p class="gift">${esc(word)}</p>` : ''}
@@ -613,16 +649,20 @@
   // --- render and input ----------------------------------------------------------
   function render() {
     const run = state.run;
+    E = engineOf(run);
     let screen = ui.start || !run ? 'start' : state.card && run.report ? 'result' : run.phase;
     const key = screen + (run && run.dilemma ? '?' : '') + (screen === 'mission' && untold(run) ? '!' : '') + (run ? ':' + run.age + ':' + run.turn + ':' + run.site : '');
     const changed = ui.screen !== key;
     const focused = panel.contains(document.activeElement) || stage.contains(document.activeElement) ? document.activeElement.dataset : null;
     const fk = focused && (focused.k || focused.id);
     const inStage = focused && !focused.k;
+    const deep = isDeep(run);
     const open = [...panel.querySelectorAll('details')].map(d => d.open);
-    if (changed) { ui.build = false; ui.today = false; ui.spot = null; }
-    app.dataset.screen = screen === 'mission' && untold(run) ? 'intro' : screen === 'result' || screen === 'fallen' ? 'turn' : screen === 'camp' || screen === 'mission' ? 'choose' : screen;
-    const draw = { start: startScreen, mission: missionScreen, choose: chooseScreen, camp: chooseScreen, turn: turnScreen, result: resultScreen, fallen: fallenScreen, reveal: revealScreen, over: overScreen }[screen];
+    if (changed) { ui.build = false; ui.today = false; ui.spot = null; DeepUI.reset(); }
+    app.dataset.screen = screen === 'mission' && untold(run) ? 'intro' : ['result', 'fallen', 'crew'].includes(screen) ? 'turn' : screen === 'camp' || screen === 'mission' ? 'choose' : screen;
+    app.toggleAttribute('data-deep', deep && app.dataset.screen === 'turn');
+    app.toggleAttribute('data-sheet', screen === 'turn' && !!ui.sheet);
+    const draw = { start: startScreen, mission: missionScreen, choose: chooseScreen, camp: chooseScreen, turn: deep ? DeepUI.turn : turnScreen, crew: DeepUI.crew, result: deep ? DeepUI.report : resultScreen, fallen: fallenScreen, reveal: revealScreen, over: overScreen }[screen];
     panel.innerHTML = another() + draw(run) + (screen === 'start' ? '' : foot());
     if (!changed) panel.querySelectorAll('details').forEach((d, i) => { d.open = !!open[i]; });
     for (const p of stage.querySelectorAll('.pin')) p.setAttribute('aria-pressed', String(p.dataset.id === (p.matches('.spot') ? ui.spot : ui.sel)));
@@ -639,11 +679,19 @@
       panel.scrollTop = 0;
       panel.querySelector('[tabindex="-1"]')?.focus({ preventScroll: true });
       live.textContent = screen === 'result' ? panel.querySelector('.result').textContent + '. Stability ' + run.stability + '.' : '';
+    } else if (ui.focus) {
+      // a sheet was opened or closed: go to its title, or back to what opened it
+      (panel.querySelector(ui.focus) || stage.querySelector(ui.focus) || panel.querySelector('[tabindex="-1"]'))?.focus({ preventScroll: true });
     } else if (fk) {
       const el = (inStage ? stage : panel).querySelector(`[data-${inStage ? 'id' : 'k'}="${CSS.escape(fk)}"]`);
       if (el && !el.disabled) el.focus({ preventScroll: true });
       else panel.querySelector('.bar [data-do="end"], [tabindex="-1"]')?.focus({ preventScroll: true });
     }
+    if (ui.scroll) { // on a phone a sheet takes the map's place
+      window.scrollTo(0, 0);
+      panel.scrollTop = 0;
+    }
+    ui.focus = ui.scroll = null;
   }
 
   function seed() {
@@ -655,7 +703,7 @@
   function begin(run) { state = { run, card: null, told: null }; Object.assign(ui, { start: false, sel: null, screen: '', mapKey: '' }); }
 
   const DO = {
-    new(path) { begin(E.newRun(seed(), { path })); },
+    new(path) { E = engineOf({ path }); begin(E.newRun(seed(), { path })); },
     home() { ui.start = true; },
     other() { store.choose(true); },
     keep() { store.choose(false); },
@@ -665,7 +713,9 @@
     pin(id) { ui.sel = id; },
     scout() { apply(E.scout(state.run, ui.sel)); },
     settle() { apply(E.chooseSite(state.run, ui.sel)); ui.sel = null; },
-    spot(id) { // tap to send a family, tap a full place (or with nobody free) to take them back
+    spot(id) { // in the strategy campaign see deep/ui.js
+      if (isDeep(state.run)) return DeepUI.spot(id);
+      // tap to send a family, tap a full place (or with nobody free) to take them back
       const r = state.run, p = E.spots(r).find(x => x.id === id);
       ui.spot = id;
       ui.build = false;
@@ -687,12 +737,15 @@
     then() { ui.today = false; },
     today() { ui.today = true; },
     finish() { apply(E.finishAge(state.run)); ui.sel = null; },
+    ...DeepUI.actions,
   };
+  DeepUI.init({ ui, state: () => state, apply, esc, icon, ICONS, boardMap, boardHud, live: text => { live.textContent = text; } });
 
   app.addEventListener('click', e => {
     const el = e.target.closest('[data-do]');
     if (!el || el.disabled) return;
     const action = el.dataset.do;
+    E = engineOf(state.run);
     DO[action](el.dataset.id);
     save();
     render();
@@ -721,7 +774,7 @@
 
   function start(data) {
     const kept = store.read(), s = valid(data) ? data : kept;
-    if (s) state = { run: s.run, card: s.card || null, told: s.told };
+    if (s) state = restore(s);
     ui.start = !s || s.run.phase === 'over'; // straight back to where the player left
     ui.up = true;
     render();

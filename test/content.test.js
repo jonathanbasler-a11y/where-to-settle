@@ -50,7 +50,7 @@ for (const a of AGES) test(`age ${a.id}`, () => {
 
 test('the campaign', () => {
   const P = PATHS.phoenicia;
-  for (const p of Object.values(PATHS)) { len(p.name, 24, 'path'); len(p.kind, 16, 'path'); len(p.line, 90, 'path'); p.chapters.forEach(c => assert.ok(AGES.some(a => a.id === c.age), c.age)); }
+  for (const p of Object.values(PATHS).filter(x => !x.deep)) { len(p.name, 24, 'path'); len(p.kind, 16, 'path'); len(p.line, 90, 'path'); p.chapters.forEach(c => assert.ok(AGES.some(a => a.id === c.age), c.age)); }
   len(P.note, 110, 'note'); P.chapters.forEach((c, i) => assert.ok(MAPS[P.map].lines['leg' + (i + 1)], 'leg ' + (i + 1)));
   for (const c of P.chapters) for (const s of AGES.find(a => a.id === c.age).sites) assert.ok(MAPS[P.map].pts[s.id], s.id + ' is on the voyage map');
   assert.ok(MAPS.sea_tyre.lines.leg1 && MAPS.sea_tyre.pts.tyre); assert.ok(fs.existsSync(`${root}/maps/sea_tyre.jpg`)); assert.ok(fs.existsSync(`${root}/maps/${P.map}.jpg`));

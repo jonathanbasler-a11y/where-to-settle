@@ -72,3 +72,9 @@ globalThis.TYRE = {
   ],
 };
 if (typeof module !== 'undefined') module.exports = globalThis.PATHS;
+// The same voyage with the rules of docs/deep.md.
+globalThis.PATHS.deep = {
+  ...globalThis.PATHS.phoenicia, deep: true, call: 0,
+  name: 'The Phoenicians: strategy', kind: 'Deep campaign',
+  line: 'Seasons, trades, ships and three powers who all want something. Plan ahead or lose.',
+};
