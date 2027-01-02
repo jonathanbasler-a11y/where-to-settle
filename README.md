@@ -26,7 +26,7 @@ The chapters follow the sailing route. The real towns were not founded in exactl
 | 1652 | The Dutch East India Company, halfway to Asia | Cape Town, Simon's Town, Stellenbosch, Saldanha Bay |
 
 ## Play
-Open `index.html` in a browser. There is nothing to install or build. Progress is saved on your device.
+Open `index.html` in a browser. There is nothing to install or build. Every tap is saved, and the page opens again where you left. In a browser the save stays on your device; on claude.ai it is kept in your Claude account.
 
 ## Work on it
 - `node --test test/*.test.js` checks the rules and the content.

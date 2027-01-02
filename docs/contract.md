@@ -7,6 +7,7 @@ Rules, content and screens are separate. A new age is one data file plus its map
 | `src/engine.js` | All rules. Pure functions: take a run (plain JSON), return a new one. Seeded, no screen code. |
 | `src/paths.js` | The ways to play: which age files follow each other, and what a linked path adds. Also `TYRE`, parts shared by the Phoenician chapters. |
 | `src/ages/<id>.js` | Content of one age or chapter, pushed to `globalThis.AGES`. `gadir.js` is the pattern. |
+| `src/save.js` | Keeps the game: always in the browser, on claude.ai also in the player's private part of the page's database (`data/users/<id>/save`). The newest save wins; two different games are offered as a choice. Knows nothing of the rules. |
 | `src/ui.js` | Screens. Shows a run and passes on choices. Holds no rules. |
 | `maps/` | Pictures and `maps.js` with every point in percent. Written by `tools/build_maps.py`, never by hand. |
 

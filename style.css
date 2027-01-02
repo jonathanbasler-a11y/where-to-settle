@@ -125,6 +125,7 @@ details li { margin-bottom: 4px; }
 .sum { font-size: 14px; line-height: 1.25; }
 .sum span + span::before { content: "· "; color: var(--soft); }
 .warn { color: var(--hit); font-weight: 700; }
+.foot { display: flex; justify-content: space-between; align-items: center; gap: 8px 12px; color: var(--soft); font-size: 14px; }
 .bar { display: flex; gap: 8px; align-items: center; position: sticky; bottom: 0; background: var(--stone); padding: 6px 0; z-index: 2; }
 .bar .figs { display: flex; gap: 3px; flex: 1; align-items: center; flex-wrap: wrap; font-size: 14px; font-weight: 700; }
 .bar .figs span { margin-left: 4px; }

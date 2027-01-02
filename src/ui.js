@@ -3,7 +3,6 @@
   'use strict';
   const E = globalThis.Engine, MAPS = globalThis.MAPS;
   const AGES = () => globalThis.AGES || [];
-  const KEY = 'where-to-settle:v3', BEST = 'where-to-settle:best';
   const PATHS = globalThis.PATHS, linked = r => !!E.pathOf(r).linked;
   const $ = s => document.querySelector(s);
   const app = $('#app'), stage = $('#stage'), panel = $('#panel'), live = $('#live');
@@ -16,24 +15,18 @@
   let state = { run: null, card: null };
   const ui = { start: true, sel: null, spot: null, build: false, today: false, screen: '', mapKey: '' };
 
-  function save() {
-    try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* private mode */ }
-  }
+  // where the game is kept: src/save.js
+  const store = globalThis.Save.make({
+    valid: s => valid(s),
+    load(s) { state = { run: s.run, card: s.card || null, told: s.told }; ui.start = s.run.phase === 'over'; ui.sel = null; ui.screen = ''; render(); },
+    change() { if (ui.up) render(); },
+  });
+  const save = () => store.write(state), best = store.best;
   function valid(s) {
     const r = s && s.run;
     const age = r && r.v === 2 && Array.isArray(r.scouted) && PATHS[r.path || 'ages'] && E.ageOf(r);
     return !!age && (!r.site || age.sites.some(x => x.id === r.site));
   }
-  function best(path, score) { // one best score for each way to play
-    const key = path === 'ages' ? BEST : BEST + ':' + path;
-    let b = 0;
-    try {
-      b = Number(localStorage.getItem(key)) || 0;
-      if (score > b) localStorage.setItem(key, String(score));
-    } catch (e) { /* no storage */ }
-    return Math.max(b, score || 0);
-  }
-
   // --- small drawings, light from the top left --------------------------------
   const svg = (body, cls = 'icon', box = '0 0 24 24') => `<svg class="${cls}" viewBox="${box}" aria-hidden="true" focusable="false">${body}</svg>`;
   const ICONS = {
@@ -222,15 +215,16 @@
   const btn = (label, action, cls = 'main', extra = '') => `<button class="${cls}" data-do="${action}" data-k="${action}" ${extra}>${label}</button>`;
 
   function startScreen() {
-    const run = state.run, saved = !!run && run.phase !== 'over';
+    const run = state.run, saved = !!run && run.phase !== 'over', wait = !saved && store.where === 'looking';
     posterMap(AGES()[0]);
     const choice = ([id, p]) => {
       const b = best(id, 0);
-      return `<button class="choice" data-do="new" data-k="new-${id}" data-id="${id}"><span class="kind">${esc(p.kind)}</span><b>${esc(p.name)}</b><span>${esc(p.line)}</span>${b ? `<span class="terms">Best score ${b}</span>` : ''}</button>`;
+      return `<button class="choice" data-do="new" data-k="new-${id}" data-id="${id}" ${wait ? 'disabled' : ''}><span class="kind">${esc(p.kind)}</span><b>${esc(p.name)}</b><span>${esc(p.line)}</span>${b ? `<span class="terms">Best score ${b}</span>` : ''}</button>`;
     };
     return `<h1 tabindex="-1">Where to Settle</h1>
       <p>Lead a few families to real coasts of the past. Choose where to settle, and make each town stable before your sponsor loses patience.</p>
-      ${saved ? btn(`Continue: ${esc(E.pathOf(run).name)}, ${esc(chapterName(run))}`, 'continue') + '<h3>Or start a new journey</h3>' : ''}
+      ${saved ? btn(`Continue: ${esc(E.pathOf(run).name)}, ${esc(chapterName(run))}`, 'continue') + '<h3>Or start a new journey</h3><p class="small">It replaces the one you are in.</p>' : ''}
+      ${wait ? '<p><strong>Looking for your saved game…</strong></p>' : ''}
       <div class="list">${Object.entries(PATHS).map(choice).join('')}</div>
       <details><summary>How to play</summary><ul>
         <li>Pick a mission: safe or bold.</li>
@@ -241,7 +235,15 @@
         <li>Patience drops every turn. Shipping goods wins some back.</li>
         <li>In the campaign, every town you settle sends something to the next ones, as long as you stay in touch.</li>
       </ul></details>
-      <p class="small">Idea from the map puzzles by Tomas Pueyo. Relief maps drawn for this game.</p>`;
+      <p class="small">${KEPT[store.where]} Idea from the map puzzles by Tomas Pueyo. Relief maps drawn for this game.</p>`;
+  }
+  const KEPT = { account: 'Your game is saved in your Claude account.', device: 'Your game is saved on this device.', looking: '', nowhere: 'This browser does not let the game save. Keep the page open.' };
+  function foot() {
+    return `<div class="foot"><span>${KEPT[store.where]}</span>${btn('Menu', 'home', '')}</div>`;
+  }
+  function another() {
+    const o = store.other;
+    return o ? `<div class="card other"><p><strong>There is another game in your account:</strong> ${esc(E.pathOf(o.run).name)}, ${esc(chapterName(o.run))}.</p><div class="row">${btn('Go on with that one', 'other', '')}${btn('Keep this one', 'keep', '')}</div></div>` : '';
   }
 
   ICONS.sail = '<path d="M12 2v17" stroke="#4a3526" stroke-width="2"/><path d="M13 3c6 4 8 9 8 13h-8z" fill="#8c1d5a"/><path d="M11 6c-4 3-6 7-7 10h7z" fill="#c9bc9f"/><path d="M2 18h20c-2 4-5 5-10 5S4 22 2 18z" fill="#8a5a35"/>';
@@ -560,7 +562,7 @@
     if (changed) { ui.build = false; ui.today = false; ui.spot = null; }
     app.dataset.screen = screen === 'mission' && untold(run) ? 'intro' : screen === 'result' || screen === 'fallen' ? 'turn' : screen === 'camp' || screen === 'mission' ? 'choose' : screen;
     const draw = { start: startScreen, mission: missionScreen, choose: chooseScreen, camp: chooseScreen, turn: turnScreen, result: resultScreen, fallen: fallenScreen, reveal: revealScreen, over: overScreen }[screen];
-    panel.innerHTML = draw(run);
+    panel.innerHTML = another() + draw(run) + (screen === 'start' ? '' : foot());
     if (!changed) panel.querySelectorAll('details').forEach((d, i) => { d.open = !!open[i]; });
     for (const p of stage.querySelectorAll('.pin')) p.setAttribute('aria-pressed', String(p.dataset.id === (p.matches('.spot') ? ui.spot : ui.sel)));
     fit();
@@ -594,7 +596,9 @@
   const DO = {
     new(path) { begin(E.newRun(seed(), { path })); },
     home() { ui.start = true; },
-    again() { begin(E.newRun(seed(), { path: state.run.path,  standing: state.run.standing, lessons: state.run.lessons })); },
+    other() { store.choose(true); },
+    keep() { store.choose(false); },
+    again() { begin(E.newRun(seed(), { path: state.run.path, standing: state.run.standing, lessons: state.run.lessons })); },
     continue() { ui.start = false; },
     mission(id) { apply(E.chooseMission(state.run, id)); },
     pin(id) { ui.sel = id; },
@@ -645,20 +649,22 @@
   let queued = 0;
   addEventListener('resize', () => { cancelAnimationFrame(queued); queued = requestAnimationFrame(() => render()); });
 
+  // the app can close the page at any moment: send what is left
+  addEventListener('pagehide', () => store.flush(true));
+  document.addEventListener('visibilitychange', () => { if (document.hidden) store.flush(true); });
+
   window.__game = {
     get run() { return state.run; },
     set(run) { state = { run, card: null }; ui.start = false; ui.sel = null; ui.build = false; save(); render(); },
   };
 
   function start(data) {
-    let s = valid(data) ? data : null;
-    const hot = !!s;
-    if (!s) {
-      try { const j = JSON.parse(localStorage.getItem(KEY)); if (valid(j)) s = j; } catch (e) { /* ignore a broken save */ }
-    }
+    const kept = store.read(), s = valid(data) ? data : kept;
     if (s) state = { run: s.run, card: s.card || null, told: s.told };
-    ui.start = !hot;
+    ui.start = !s || s.run.phase === 'over'; // straight back to where the player left
+    ui.up = true;
     render();
+    store.connect();
     document.fonts?.ready.then(() => render());
   }
 
