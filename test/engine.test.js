@@ -152,6 +152,15 @@ test('older saves without a path still play the three ages', () => {
   assert.equal(E.chapter('ages', 0), AGES[0], 'the ages are not touched by the campaign'); assert.ok(!AGES[0].threats.tribute);
 });
 
+test('the hint for a storm at Carthage says how many families can help', () => {
+  let r = E.newRun(5, { path: 'phoenicia' });
+  r = E.chooseSite({ ...r, age: 1, phase: 'choose', mission: 'harbour' }, 'carthage');
+  const hint = q => E.helps(q, 'shelter').find(h => h.id === 'watch');
+  assert.deepEqual([hint(r).add, hint(r).left], [2, 2]);
+  const one = E.put({ ...r, dilemma: null }, 'watch'); assert.equal(hint(one).left, 1);
+  assert.equal(hint(E.put(one, 'watch')), undefined, 'a full place is no help');
+});
+
 test('a settled town joins the network and its gift helps every later town', () => {
   const r = won(PHO('kition')); assert.equal(r.phase, 'reveal'); assert.deepEqual(r.net.map(t => t.site), ['kition']);
   const c = sail(r, 'harbour', 'carthage'); assert.equal(E.ageOf(c).id, 'africa'); assert.equal(E.ageOf(c).goal, 28);

@@ -77,6 +77,49 @@
     layoutLabels(box, stage);
   }
 
+  // On a board every place must show its name. Each name gets a list of possible seats, on one line or two,
+  // and the names are seated together, the one with the least choice first.
+  function seatNames(spots, view) {
+    const over = (a, b) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
+    const body = spots.map(s => s.town ? [s.x - 26, s.y - 28, s.x + 26, s.y + 37] : [s.x - 21, s.y - 21, s.x + 21, s.y + 32]);
+    const inside = r => r[0] >= view[0] && r[2] <= view[2] && r[1] >= view[1] && r[3] <= view[3];
+    const names = spots.map((s, i) => {
+      const seats = [], [left, top, right, low] = body[i];
+      s.sizes.forEach(([w, h], lines) => {
+        const mid = s.x - w / 2, y = s.y - h / 2;
+        [[mid, low + 1, 'center'], [mid, top - h - 1, 'center'], [right + 2, y, 'left'], [left - 2 - w, y, 'right'],
+          [right + 2, y + 13, 'left'], [left - 2 - w, y + 13, 'right'], [right + 2, y - 13, 'left'], [left - 2 - w, y - 13, 'right'],
+          ...[20, -20, 27, -27].flatMap(d => [[right - 2, y + d, 'left'], [left + 2 - w, y + d, 'right'], [right - 9, y + d, 'left'], [left + 9 - w, y + d, 'right']]),
+          [left, low + 1, 'left'], [right - w, low + 1, 'right'], [left, top - h - 1, 'left'], [right - w, top - h - 1, 'right'],
+          [s.x - w * .8, low + 1, 'right'], [s.x - w * .2, low + 1, 'left'], [s.x - w * .8, top - h - 1, 'right'], [s.x - w * .2, top - h - 1, 'left'],
+        ].forEach(([l, t, align]) => seats.push({ r: [l, t, l + w, t + h], align, lines }));
+      });
+      for (const c of seats) c.bad = body.reduce((n, b) => n + over(c.r, b) * 3, 0) + (inside(c.r) ? 0 : 1e4 + 1e6 / (1 + over(c.r, view)));
+      return { i, seats, free: seats.filter(c => !c.bad) };
+    });
+    const got = [];
+    let steps = 0;
+    const seat = left => {
+      if (!left.length) return true;
+      if (++steps > 4000) return false;
+      const open = left.map(n => ({ n, free: n.free.filter(c => !got.some(g => g && over(c.r, g.r))) })).sort((a, b) => a.free.length - b.free.length)[0];
+      for (const c of open.free) {
+        got[open.n.i] = c;
+        if (seat(left.filter(n => n !== open.n))) return true;
+        got[open.n.i] = null;
+      }
+      return false;
+    };
+    if (seat(names)) return got;
+    // no perfect answer: show every name anyway, where it covers the least
+    got.length = 0;
+    for (let round = 0; round < 8; round++) for (const n of names) {
+      const cost = c => c.bad + got.reduce((m, g, k) => m + (g && k !== n.i ? over(c.r, g.r) * 4 : 0), 0);
+      got[n.i] = n.seats.reduce((a, b) => cost(b) < cost(a) ? b : a);
+    }
+    return got;
+  }
+
   // Put every label beside its point, on the first side where it hits nothing.
   function layoutLabels(box, frame) {
     const fr = frame.getBoundingClientRect(), br = box.getBoundingClientRect();
@@ -93,6 +136,23 @@
       else if (el.matches('.pin')) taken.push([x - 13, y - 13, x + 13, y + 13]);
       else if (el.matches('.mark')) taken.push([x - 6, y - 6, x + 6, y + 6]);
       else if (el.matches('.ship')) taken.push([x - 23, y - 30, x + 23, y + 14]);
+    }
+    const board = items.filter(el => el.matches('.spot'));
+    if (board.length) {
+      const wide = (lab, w) => { lab.style.width = w ? w + 'px' : ''; lab.style.whiteSpace = w ? 'normal' : ''; return [lab.offsetWidth, lab.offsetHeight]; };
+      const spots = board.map(el => {
+        const lab = el.querySelector('.lab'), [x, y] = at(el), one = wide(lab, 0), words = lab.textContent.split(' ');
+        // two lines: as narrow as the best place to break the name allows
+        const cut = words.slice(1).map((_, i) => Math.max(words.slice(0, i + 1).join(' ').length, words.slice(i + 1).join(' ').length));
+        const two = cut.length ? Math.ceil(one[0] * Math.min(...cut) / lab.textContent.length) + 5 : 0;
+        return { el, lab, x, y, two, town: el.matches('.town'), sizes: two ? [one, wide(lab, two)] : [one] };
+      });
+      seatNames(spots, view).forEach((c, i) => {
+        const s = spots[i];
+        wide(s.lab, c.lines ? s.two : 0);
+        Object.assign(s.lab.style, { textAlign: c.align, left: c.r[0] - s.x + 22 + 'px', top: c.r[1] - s.y + 22 + 'px' });
+      });
+      return;
     }
     const hits = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
     for (const el of items) {
@@ -293,7 +353,7 @@
   const gifts = run => E.links(run).filter(t => t.gift);
   function giftList(run) {
     const list = gifts(run);
-    return list.length ? `<div class="gifts"><h3>Your towns send</h3><ul>${list.map(t => `<li><b>${esc(t.name)}</b>: ${esc(t.gift.name)}. ${esc(t.gift.note)}.</li>`).join('')}</ul></div>` : '';
+    return list.length ? `<div class="gifts"><h3>Help from your towns</h3><ul>${list.map(t => `<li><b>${esc(t.name)}</b>: ${esc(t.gift.name)}. ${esc(t.gift.note)}.</li>`).join('')}</ul></div>` : '';
   }
 
   function introScreen(run) {
@@ -335,7 +395,7 @@
     const card = s ? `<article class="card" aria-live="polite">
         <div><h3>${esc(s.name)}</h3><p class="today">Today ${esc(s.today)}</p></div>
         <p>${esc(s.line)}</p>
-        ${linked(run) && !camp && s.gift && E.ahead(run) ? `<p class="gift">If it holds, it sends <b>${esc(s.gift.name)}</b> to your later towns. ${esc(s.gift.note)}.</p>` : ''}
+        ${linked(run) && !camp && s.gift && E.ahead(run) ? `<p class="gift">If it holds, it helps your later towns. <b>${esc(s.gift.name)}:</b> ${esc(s.gift.note)}.</p>` : ''}
         ${E.known(run, s.id) ? `<div class="views">${s.views.map(v => `<p><b>${esc(age.advisors[v.who].name)}, ${esc(age.advisors[v.who].role)}</b>“${esc(v.says)}”</p>`).join('')}</div>
         <p class="hardness"><strong>Hard to hold</strong> ${level(s.hard, 'Difficulty')}</p>
         <p><strong>Likely trouble:</strong> ${esc(E.likely(run, s.id).join(', '))}</p>
@@ -351,8 +411,8 @@
   }
 
   function helpLine(run, test, word) {
-    const list = E.helps(run, test).slice(0, 4).map(h => `${esc(h.name)} +${h.add}${h.cost ? ` (${h.cost} goods)` : ''}`);
-    return list.length ? `<p class="next"><b>${word}:</b> ${list.join(', ')}</p>` : '';
+    const list = E.helps(run, test).slice(0, 4).map(h => `${esc(h.name)} +${h.add}${h.cost ? ` (${h.cost} goods)` : h.left > 1 ? ` per family, room for ${h.left}` : ''}`);
+    return list.length ? `<p class="next"><b>${word}:</b> ${list.join(' · ')}</p>` : '';
   }
   function threatBox(run, out) {
     const [t, next] = E.forecast(run);
@@ -513,7 +573,7 @@
     const safe = u => /^https?:\/\//.test(u) ? u : '#';
     const beat = b => { const p = s.spots.find(x => x.id === b.at); return `<li>${icon(p.icon || KIND[p.kind])}<span><b>${esc(p.name)}</b>${esc(b.text)}</span></li>`; };
     const go = last ? 'See your whole story' : linked(run) ? `Sail on: ${esc(next.title)}` : `Sail on to ${year(next.years.from)}`;
-    const word = !joined || last ? '' : joined.gift ? `${s.name} stays in touch. It sends ${joined.gift.name} to your later towns: ${joined.gift.note}.` : `${s.name} stays in touch, but it is too small to send anything yet.`;
+    const word = !joined || last ? '' : joined.gift ? `${s.name} stays in touch and helps your later towns. ${joined.gift.name}: ${joined.gift.note}.` : `${s.name} stays in touch, but it is too small to send anything yet.`;
     return `<h2 tabindex="-1">${RESULTS[run.result]}</h2>
       <p>${esc(yours)}${h.score ? ` <strong>${h.score} points.</strong>` : ''}</p>
       ${word ? `<p class="gift">${esc(word)}</p>` : ''}

@@ -179,10 +179,10 @@
     const th = ageOf(r).threats[f.id];
     return { ...th, id: f.id, turnsAway: f.turn - r.turn, power: eventPower(r, f) };
   }
-  /** What raises the value a threat is measured against: [{name, add, cost?, id}]. */
+  /** What raises the value a threat is measured against: [{name, add, cost?, left?, id}]; left: how many more families can each add that much. */
   function helps(r, test) {
     const out = [];
-    for (const p of spots(r)) if (p.gives[test] && p.here < p.room && (!p.friendly || r.neighbours >= p.friendly)) out.push({ id: p.id, name: p.name, add: p.gives[test] });
+    for (const p of spots(r)) if (p.gives[test] && p.here < p.room && (!p.friendly || r.neighbours >= p.friendly)) out.push({ id: p.id, name: p.name, add: p.gives[test], left: p.room - p.here });
     if (!camp(r)) for (const w of works(r)) { const add = (w.gives[test] || 0) + ((w.gives.income || {})[test] || 0); if (add && !w.built && !w.planned) out.push({ id: w.id, name: w.name, add, cost: w.cost }); }
     return out;
   }
