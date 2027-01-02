@@ -235,6 +235,7 @@
         <li>Patience drops every turn. Shipping goods wins some back.</li>
         <li>In the campaign, every town you settle sends something to the next ones, as long as you stay in touch.</li>
       </ul></details>
+      <div class="row"><claude-share></claude-share><claude-comment></claude-comment></div>
       <p class="small">${KEPT[store.where]} Idea from the map puzzles by Tomas Pueyo. Relief maps drawn for this game.</p>`;
   }
   const KEPT = { account: 'Your game is saved in your Claude account.', device: 'Your game is saved on this device.', looking: '', nowhere: 'This browser does not let the game save. Keep the page open.' };
