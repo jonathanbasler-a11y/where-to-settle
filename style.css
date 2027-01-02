@@ -192,6 +192,8 @@ figcaption { font-size: 15px; }
 .switch button[aria-pressed=true] { background: var(--sea); border-color: var(--sea); color: #fff; }
 .journey { display: flex; flex-wrap: wrap; gap: 8px; padding: 0; margin: 0; list-style: none; }
 .journey li { flex: 1 1 110px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+/* four towns: two rows of two */
+.journey li:first-child:nth-last-child(4), .journey li:first-child:nth-last-child(4) ~ li { flex-basis: 40%; }
 .journey b { display: block; font: 800 18px/1.15 var(--title); }
 .score { font: 800 52px/1 var(--title); }
 

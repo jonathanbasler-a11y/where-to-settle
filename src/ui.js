@@ -170,7 +170,7 @@
         const w = lab.offsetWidth, h = lab.offsetHeight;
         const sides = {
           right: [x + gap, y - h / 2], left: [x - gap - w, y - h / 2], top: [x - w / 2, y - gap - h], bottom: [x - w / 2, y + gap + (el.matches('.spot') ? 11 : 0)],
-          ne: [x + 8, y - h - 6], se: [x + 8, y + 8], nw: [x - w - 8, y - h - 6], sw: [x - w - 8, y + 8],
+          ne: [x + 8, y - h - 6], se: [x + 8, y + 8], nw: [x - w - 8, y - h - 6], sw: [x - w - 8, y + 8], above: [x - w * .34, y - gap - h],
         };
         for (const side of [prefer, ...Object.keys(sides)]) {
           let [l, t] = sides[side];
@@ -343,7 +343,7 @@
     const spot = (p, cls, name, sub, side) => `<span class="mark ${cls}" ${xy(p)}></span><span class="lab net" data-x="${p[0]}" data-y="${p[1]}" data-side="${side}"><b>${esc(name)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</span>`;
     const end = M.lines['leg' + upto].at(-1), goal = [Number(end[0]), Number(end[1])];
     const html = `<svg class="roads" viewBox="0 0 1200 900" preserveAspectRatio="none" aria-hidden="true">${roads}</svg>` +
-      (done ? '' : spot(goal, 'goal', E.ageOf(run).title, 'where you sail now', upto === 3 ? 'nw' : 'ne')) +
+      (done ? '' : spot(goal, 'goal', E.ageOf(run).title, 'where you sail now', upto === 3 ? 'nw' : upto === 4 ? 'above' : 'ne')) +
       net.map(t => spot(M.pts[t.site], t.linked ? '' : 'cut', t.name, t.linked ? '' : 'went its own way', t.age === 'africa' ? 'bottom' : 'top')).join('') +
       spot(M.pts.tyre, '', 'Tyre', run.age || done ? '' : 'your home', 'bottom');
     // the newest leg close up; the last voyage and the ending show the whole sea
@@ -602,7 +602,7 @@
     const title = !won ? 'You lost' : last ? last.title : 'You won', text = !won ? 'Your emergency settlement did not last.' : last ? last.text : 'Three ages, three shores. You settled people where the reasons were good.';
     return `<h2 tabindex="-1">${esc(title)}</h2>
       <p>${esc(text)}</p>
-      <p><span class="score">${run.score}</span> points. Best on this device ${b}.${won && links.length ? ` ${links.length} ${links.length > 1 ? 'towns' : 'town'} still in touch: ${links.length * E.RULES.linked} points.` : ''}</p>
+      <p><span class="score">${run.score}</span> points. Your best: ${b}.${won && links.length ? ` ${links.length} ${links.length > 1 ? 'towns' : 'town'} still in touch: ${links.length * E.RULES.linked} points.` : ''}</p>
       ${won && heir ? `<h3>Who follows Tyre?</h3><p>${esc(P.heir.replace('{town}', heir.name))} ${esc(heir.site === 'carthage' ? P.real.carthage : P.real.other)}</p>` : ''}
       <ul class="journey">${journey}</ul>
       ${run.lessons.length ? `<h3>Lessons learned</h3><ul>${run.lessons.map(l => `<li><b>${esc(l.name)}</b>. ${esc(l.note)}</li>`).join('')}</ul>` : ''}
