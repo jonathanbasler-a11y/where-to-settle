@@ -4,6 +4,7 @@
   const E = globalThis.Engine, MAPS = globalThis.MAPS;
   const AGES = () => globalThis.AGES || [];
   const KEY = 'where-to-settle:v3', BEST = 'where-to-settle:best';
+  const PATHS = globalThis.PATHS, linked = r => !!E.pathOf(r).linked;
   const $ = s => document.querySelector(s);
   const app = $('#app'), stage = $('#stage'), panel = $('#panel'), live = $('#live');
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -20,13 +21,15 @@
   }
   function valid(s) {
     const r = s && s.run;
-    return !!(r && r.v === 2 && Array.isArray(r.scouted) && AGES()[r.age] && (!r.site || AGES()[r.age].sites.some(x => x.id === r.site)));
+    const age = r && r.v === 2 && Array.isArray(r.scouted) && PATHS[r.path || 'ages'] && E.ageOf(r);
+    return !!age && (!r.site || age.sites.some(x => x.id === r.site));
   }
-  function best(score) {
+  function best(path, score) { // one best score for each way to play
+    const key = path === 'ages' ? BEST : BEST + ':' + path;
     let b = 0;
     try {
-      b = Number(localStorage.getItem(BEST)) || 0;
-      if (score > b) localStorage.setItem(BEST, String(score));
+      b = Number(localStorage.getItem(key)) || 0;
+      if (score > b) localStorage.setItem(key, String(score));
     } catch (e) { /* no storage */ }
     return Math.max(b, score || 0);
   }
@@ -63,7 +66,8 @@
     const xs = pts.map(p => p[0] / 100), ys = pts.map(p => p[1] / 100);
     const fw = Math.max(...xs) - Math.min(...xs), fh = Math.max(...ys) - Math.min(...ys);
     let bw = Math.max(w, h * ar);
-    if (fw && !box.matches('.board')) bw = Math.min(bw, (w - 80) / fw, fh ? (h - 60) / fh * ar : bw);
+    if (box.dataset.zoom) bw = Math.max(Math.min(Number(box.dataset.zoom), (w - 110) / fw, (h - 100) / fh * ar), w, h * ar);
+    else if (fw && !box.matches('.board')) bw = Math.min(bw, (w - 80) / fw, fh ? (h - 60) / fh * ar : bw);
     const bh = bw / ar;
     const place = (size, room, c) => size >= room ? Math.min(0, Math.max(room - size, room / 2 - c * size)) : (room - size) / 2;
     Object.assign(box.style, {
@@ -104,6 +108,7 @@
       lab.style.display = '';
       const small = lab.querySelector('small');
       if (small) small.style.display = '';
+      if (el.matches('.net') && (at(el)[0] < view[0] || at(el)[0] > view[2] || at(el)[1] > view[3])) { lab.style.display = 'none'; continue; }
       const [x, y] = at(el), gap = el.matches('.spot') ? 23 : el.matches('.pin') ? 15 : el.matches('.mark') ? 9 : 8;
       const prefer = el.dataset.side || (el.matches('.spot') ? 'bottom' : x > box.offsetWidth * 0.68 ? 'left' : 'right');
       let spot = null, first = null;
@@ -140,12 +145,13 @@
     }
   }
 
-  function setMap(key, html, focus, ar, cls) {
+  /** zoom: how many pixels wide the picture may become to fill the stage with the focus points. */
+  function setMap(key, html, focus, ar, cls, zoom) {
     const id = key + '|' + html;
     if (ui.mapKey === id) return false;
     const fresh = ui.mapKey.split('|')[0] !== key;
     ui.mapKey = id;
-    stage.innerHTML = `<div class="mapbox ${cls === 'board' ? cls : cls ? (fresh ? 'close arrive' : 'close') : ''}" data-ar="${ar}" data-focus="${esc(JSON.stringify(focus))}"><img class="pic" src="${src(key)}" alt="">${html}</div>`;
+    stage.innerHTML = `<div class="mapbox ${cls === 'board' ? cls : cls ? (fresh ? 'close arrive' : 'close') : ''}" data-ar="${ar}" ${zoom ? `data-zoom="${zoom}"` : ''} data-focus="${esc(JSON.stringify(focus))}"><img class="pic" src="${src(key)}" alt="">${html}</div>`;
     fit();
     return true;
   }
@@ -216,12 +222,16 @@
   const btn = (label, action, cls = 'main', extra = '') => `<button class="${cls}" data-do="${action}" data-k="${action}" ${extra}>${label}</button>`;
 
   function startScreen() {
-    const age = AGES()[0], saved = !!state.run && state.run.phase !== 'over';
-    posterMap(age);
-    const b = best(0);
+    const run = state.run, saved = !!run && run.phase !== 'over';
+    posterMap(AGES()[0]);
+    const choice = ([id, p]) => {
+      const b = best(id, 0);
+      return `<button class="choice" data-do="new" data-k="new-${id}" data-id="${id}"><span class="kind">${esc(p.kind)}</span><b>${esc(p.name)}</b><span>${esc(p.line)}</span>${b ? `<span class="terms">Best score ${b}</span>` : ''}</button>`;
+    };
     return `<h1 tabindex="-1">Where to Settle</h1>
-      <p>Lead a few families to three real coasts in three ages. Choose where to settle, and make each town stable before your sponsor loses patience.</p>
-      <div class="row">${saved ? btn('Continue', 'continue') + btn('New game', 'new', '') : btn('Set sail', 'new')}</div>
+      <p>Lead a few families to real coasts of the past. Choose where to settle, and make each town stable before your sponsor loses patience.</p>
+      ${saved ? btn(`Continue: ${esc(E.pathOf(run).name)}, ${esc(chapterName(run))}`, 'continue') + '<h3>Or start a new journey</h3>' : ''}
+      <div class="list">${Object.entries(PATHS).map(choice).join('')}</div>
       <details><summary>How to play</summary><ul>
         <li>Pick a mission: safe or bold.</li>
         <li>Choose one of four real towns. Two scouting trips show you what two of them offer.</li>
@@ -229,8 +239,9 @@
         <li>Watch the coming threat. Reach its strength and you hold.</li>
         <li>Stability grows when everyone is fed, threats are held, you build, and the neighbours are friends.</li>
         <li>Patience drops every turn. Shipping goods wins some back.</li>
+        <li>In the campaign, every town you settle sends something to the next ones, as long as you stay in touch.</li>
       </ul></details>
-      <p class="small">${b ? 'Best score ' + b + '. ' : ''}Idea from the map puzzles by Tomas Pueyo. Relief maps drawn for this game.</p>`;
+      <p class="small">Idea from the map puzzles by Tomas Pueyo. Relief maps drawn for this game.</p>`;
   }
 
   ICONS.sail = '<path d="M12 2v17" stroke="#4a3526" stroke-width="2"/><path d="M13 3c6 4 8 9 8 13h-8z" fill="#8c1d5a"/><path d="M11 6c-4 3-6 7-7 10h7z" fill="#c9bc9f"/><path d="M2 18h20c-2 4-5 5-10 5S4 22 2 18z" fill="#8a5a35"/>';
@@ -256,8 +267,39 @@
 
   // Where the settlers come from and how they travel, told once per age.
   const untold = run => state.told !== run.seed + ':' + run.age && !run.retryUsed;
+  const chapterName = run => linked(run) ? `chapter ${run.age + 1} of ${E.pathOf(run).chapters.length}` : `age ${run.age + 1} of ${E.pathOf(run).chapters.length}`;
+  const when = run => `<p class="when">${linked(run) ? cap1(chapterName(run)) + ', ' : ''}${year(E.ageOf(run).years.from)}</p>`;
+
+  // The campaign's map: home, the towns that stayed, and the sea roads between them.
+  function networkMap(run, done) {
+    const P = E.pathOf(run), net = run.net, first = !run.age && !done, key = first ? 'sea_tyre' : P.map, M = MAPS[key];
+    const upto = done ? run.history.length : run.age + 1, leg = i => M.lines['leg' + i].map(q => [q[0] * 12, q[1] * 9]);
+    const road = (d, now) => `<path d="${d}" stroke="#06131d" stroke-opacity=".6" stroke-width="${now ? 8 : 6}"/><path d="${d}" stroke="${now ? '#fff' : '#ffc48a'}" stroke-width="${now ? 4 : 2.5}"/>`;
+    let roads = '';
+    for (let i = 1; i <= upto; i++) roads += road(smooth(leg(i)), i === upto && !done);
+    const spot = (p, cls, name, sub, side) => `<span class="mark ${cls}" ${xy(p)}></span><span class="lab net" data-x="${p[0]}" data-y="${p[1]}" data-side="${side}"><b>${esc(name)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</span>`;
+    const end = M.lines['leg' + upto].at(-1), goal = [Number(end[0]), Number(end[1])];
+    const html = `<svg class="roads" viewBox="0 0 1200 900" preserveAspectRatio="none" aria-hidden="true">${roads}</svg>` +
+      (done ? '' : spot(goal, 'goal', E.ageOf(run).title, 'where you sail now', upto === 3 ? 'nw' : 'ne')) +
+      net.map(t => spot(M.pts[t.site], t.linked ? '' : 'cut', t.name, t.linked ? '' : 'went its own way', t.age === 'africa' ? 'bottom' : 'top')).join('') +
+      spot(M.pts.tyre, '', 'Tyre', run.age || done ? '' : 'your home', 'bottom');
+    // the newest leg close up; the last voyage and the ending show the whole sea
+    const all = done || !E.ahead(run), focus = first ? Object.values(M.pts) : [...M.lines['leg' + upto], ...(all ? [M.pts.tyre] : [])];
+    setMap(key, html, focus, 4 / 3, '', 1700);
+  }
+  const gifts = run => E.links(run).filter(t => t.gift);
+  function giftList(run) {
+    const list = gifts(run);
+    return list.length ? `<div class="gifts"><h3>Your towns send</h3><ul>${list.map(t => `<li><b>${esc(t.name)}</b>: ${esc(t.gift.name)}. ${esc(t.gift.note)}.</li>`).join('')}</ul></div>` : '';
+  }
+
   function introScreen(run) {
-    const age = E.ageOf(run), I = age.intro, M = MAPS[I.map], line = (pts, dash) => {
+    const age = E.ageOf(run), I = age.intro;
+    if (linked(run)) {
+      networkMap(run);
+      return `${when(run)}<h2 tabindex="-1">${esc(I.title)}</h2>${I.text.map(t => `<p>${esc(t)}</p>`).join('')}${btn('Set sail', 'told')}${run.age ? giftList(run) : `<p class="small">${esc(E.pathOf(run).note)}</p>`}`;
+    }
+    const M = MAPS[I.map], line = (pts, dash) => {
       const p = pts.map(q => [q[0] * 12, q[1] * 9]), d = smooth(p);
       return `<path d="${d}" fill="none" stroke="#06131d" stroke-opacity=".55" stroke-width="13" stroke-linecap="round"/><path d="${d}" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-dasharray="${dash}"/>`;
     };
@@ -272,8 +314,9 @@
     const age = E.ageOf(run);
     overviewMap(age, run);
     const list = E.offers(run);
-    return `<h2 tabindex="-1">${esc(age.title)}</h2>
+    return `${linked(run) ? when(run) : ''}<h2 tabindex="-1">${esc(age.title)}</h2>
       <p>${esc(age.brief)}</p>
+      ${giftList(run)}
       <h3>Choose your mission</h3>
       <div class="list">${list.map((m, i) => `<button class="choice" data-do="mission" data-k="m-${esc(m.id)}" data-id="${esc(m.id)}">
         <span class="kind">${list.length < 2 ? 'The only offer' : i ? 'Bold' : 'Safe'} ${level(m.tier, 'Difficulty')}</span><b>${esc(m.name)}</b><span>${esc(m.text)}</span>
@@ -289,6 +332,7 @@
     const card = s ? `<article class="card" aria-live="polite">
         <div><h3>${esc(s.name)}</h3><p class="today">Today ${esc(s.today)}</p></div>
         <p>${esc(s.line)}</p>
+        ${linked(run) && !camp && s.gift && E.ahead(run) ? `<p class="gift">If it holds, it sends <b>${esc(s.gift.name)}</b> to your later towns. ${esc(s.gift.note)}.</p>` : ''}
         ${E.known(run, s.id) ? `<div class="views">${s.views.map(v => `<p><b>${esc(age.advisors[v.who].name)}, ${esc(age.advisors[v.who].role)}</b>“${esc(v.says)}”</p>`).join('')}</div>
         <p class="hardness"><strong>Hard to hold</strong> ${level(s.hard, 'Difficulty')}</p>
         <p><strong>Likely trouble:</strong> ${esc(E.likely(run, s.id).join(', '))}</p>
@@ -312,7 +356,7 @@
     let h = `<section class="threat" aria-label="What is coming"><h3>${esc(t.name)}</h3><p>${esc(t.warn)}</p>`;
     if (t.boon) h += `<p class="verdict">Good news: ${esc(gainText(t.gives))}</p>`;
     else {
-      const end = { held: 'you will hold', grazed: '1 short, light damage', hit: out.short + ' short, heavy damage' }[out.outcome];
+      const end = { held: t.pays ? 'you can pay' : 'you will hold', grazed: '1 short, light damage', hit: out.short + (t.pays ? ' short, and Tyre will be furious' : ' short, heavy damage') }[out.outcome];
       h += `<p class="verdict${out.outcome === 'held' ? '' : ' bad'}">Needs ${t.power} ${NAMES[t.tests]}. You have ${out.resist}: ${end}</p>`;
     }
     if (!t.boon && out.outcome !== 'held') h += helpLine(run, t.tests, 'What helps');
@@ -350,9 +394,10 @@
   }
 
   function dilemmaBody(run) {
-    const d = E.dilemmaOf(run);
-    return `<section class="card dilemma"><h3>${esc(d.title)}</h3><p>${esc(d.text)}</p>
-      <div class="two">${['a', 'b'].map(k => `<button class="choice" data-do="decide" data-k="d-${k}" data-id="${k}" ${E.canDecide(run, k) ? '' : 'disabled'}><b>${esc(d[k].label)}</b><span>${esc(gainText(d[k].gives))}</span></button>`).join('')}</div>
+    const d = E.dilemmaOf(run), t = d.town;
+    const option = k => `<button class="choice" data-do="decide" data-k="d-${k}" data-id="${k}" ${E.canDecide(run, k) ? '' : 'disabled'}><b>${esc(d[k].label)}</b><span>${esc(k === 'c' ? `${t.name} goes its own way. You lose: ${t.gift.note.charAt(0).toLowerCase() + t.gift.note.slice(1)}` : gainText(d[k].gives))}</span></button>`;
+    return `<section class="card dilemma">${t ? '<span class="tag call">A call for help</span>' : ''}<h3>${esc(d.title)}</h3><p>${esc(d.text)}</p>
+      <div class="two">${['a', 'b'].map(option).join('')}</div>${t ? option('c') : ''}
       <p class="small">${esc(d.fact)}</p></section>`;
   }
 
@@ -379,7 +424,7 @@
     const rep = run.report, age = E.ageOf(run), th = age.threats[rep.id];
     boardMap(run, false);
     if (run.phase === 'turn') hud(run, null);
-    const tag = { held: 'You held', grazed: 'Light damage', hit: 'Heavy damage', boon: 'Good news' }[rep.outcome];
+    const tag = { held: th.pays ? 'Paid' : 'You held', grazed: th.pays ? 'Nearly paid' : 'Light damage', hit: th.pays ? 'Not paid' : 'Heavy damage', boon: 'Good news' }[rep.outcome];
     const text = rep.outcome === 'hit' ? th.fail : rep.outcome === 'grazed' ? 'You were one short, so the damage stays small.' : th.held;
     const c = rep.change, show = ['food', 'water', 'goods', 'neighbours', 'patience'].filter(k => c[k]);
     const notes = [
@@ -461,12 +506,14 @@
       rebuilt: `Your emergency settlement held out with ${h.families} families.`,
       moved: 'Your people moved on and joined others.',
     }[run.result];
-    const left = E.lessonsLeft(run), last = run.age >= AGES().length - 1;
+    const next = E.ahead(run), left = E.lessonsLeft(run), last = !next, joined = linked(run) && run.net.find(t => t.site === run.site);
     const safe = u => /^https?:\/\//.test(u) ? u : '#';
     const beat = b => { const p = s.spots.find(x => x.id === b.at); return `<li>${icon(p.icon || KIND[p.kind])}<span><b>${esc(p.name)}</b>${esc(b.text)}</span></li>`; };
-    const next = AGES()[run.age + 1], go = last ? 'See your whole story' : `Sail on to ${year(next.years.from)}`;
+    const go = last ? 'See your whole story' : linked(run) ? `Sail on: ${esc(next.title)}` : `Sail on to ${year(next.years.from)}`;
+    const word = !joined || last ? '' : joined.gift ? `${s.name} stays in touch. It sends ${joined.gift.name} to your later towns: ${joined.gift.note}.` : `${s.name} stays in touch, but it is too small to send anything yet.`;
     return `<h2 tabindex="-1">${RESULTS[run.result]}</h2>
       <p>${esc(yours)}${h.score ? ` <strong>${h.score} points.</strong>` : ''}</p>
+      ${word ? `<p class="gift">${esc(word)}</p>` : ''}
       <h2>What happened at the real ${esc(s.name)}</h2>
       <ul class="beats">${s.story.map(beat).join('')}</ul>
       <p>${esc(s.fate)}</p>
@@ -474,7 +521,7 @@
       ${R.shots.map(shot).join('')}
       ${R.points.map(p => `<p>${esc(p)}</p>`).join('')}
       <p>${esc(R.already)}</p>
-      ${left.length ? `<h2>${run.picks > 1 ? 'Choose ' + run.picks + ' lessons' : 'Choose a lesson'} for ${last ? 'your next journey' : 'the next age'}</h2><div class="list">${left.map(l => `<button class="choice" data-do="learn" data-k="l-${esc(l.id)}" data-id="${esc(l.id)}"><b>${esc(l.name)}</b><span>${esc(l.note)}</span></button>`).join('')}</div>` : btn(go, 'finish')}
+      ${left.length ? `<h2>${run.picks > 1 ? 'Choose ' + run.picks + ' lessons' : 'Choose a lesson'} for ${last ? 'your next journey' : linked(run) ? 'the next chapter' : 'the next age'}</h2><div class="list">${left.map(l => `<button class="choice" data-do="learn" data-k="l-${esc(l.id)}" data-id="${esc(l.id)}"><b>${esc(l.name)}</b><span>${esc(l.note)}</span></button>`).join('')}</div>` : btn(go, 'finish')}
       <details><summary>The other towns, then and today</summary>${overviewFigure(age)}
       ${age.sites.filter(x => x !== s).map(x => `<p><strong>${esc(x.name)}</strong>, today ${esc(x.today)}. ${esc(x.fate)}</p>`).join('')}</details>
       <details><summary>Sources</summary><ul>${R.sources.map(l => `<li><a href="${esc(safe(l.u))}" target="_blank" rel="noopener noreferrer">${esc(l.t)}</a></li>`).join('')}</ul></details>`;
@@ -482,20 +529,22 @@
   const posterOrTown = (age, s) => { if (s) setMap(s.close, '', [pt(s.close, 'town')], 4 / 3); else posterMap(age); };
 
   function overScreen(run) {
-    const won = run.ending === 'won';
-    posterMap(E.ageOf(run));
+    const won = run.ending === 'won', P = E.pathOf(run), links = E.links(run), heir = E.heir(run), last = E.ending(run);
+    if (linked(run) && run.net.length) networkMap(run, true); else posterMap(E.ageOf(run));
     const journey = run.history.map(h => {
-      const age = AGES().find(a => a.id === h.age), s = age && age.sites.find(x => x.id === h.site);
-      return `<li><b>${esc(s ? s.name : h.site)}</b>${esc(RESULTS[h.result])}<br><span class="small">${h.families} families, ${h.score} points</span>${age ? `<br><span class="small">In history, ${esc(age.sites.find(x => x.id === age.reveal.winner).name)}: ${esc(age.reveal.reason.charAt(0).toLowerCase() + age.reveal.reason.slice(1))}</span>` : ''}</li>`;
+      const age = AGES().find(a => a.id === h.age), s = age && age.sites.find(x => x.id === h.site), t = linked(run) && run.net.find(x => x.site === h.site);
+      return `<li><b>${esc(s ? s.name : h.site)}</b>${esc(RESULTS[h.result])}<br><span class="small">${h.families} families, ${h.score} points</span>${t ? `<br><span class="small">${t.linked ? 'Still in touch' : 'Went its own way'}</span>` : ''}${age ? `<br><span class="small">In history, ${esc(age.sites.find(x => x.id === age.reveal.winner).name)}: ${esc(age.reveal.reason.charAt(0).toLowerCase() + age.reveal.reason.slice(1))}</span>` : ''}</li>`;
     }).join('');
-    const b = best(run.score);
-    return `<h2 tabindex="-1">${won ? 'You won' : 'You lost'}</h2>
-      <p>${won ? 'Three ages, three shores. You settled people where the reasons were good.' : 'Your emergency settlement did not last.'}</p>
-      <p><span class="score">${run.score}</span> points. Best on this device ${b}.</p>
+    const b = best(run.path || 'ages', run.score);
+    const title = !won ? 'You lost' : last ? last.title : 'You won', text = !won ? 'Your emergency settlement did not last.' : last ? last.text : 'Three ages, three shores. You settled people where the reasons were good.';
+    return `<h2 tabindex="-1">${esc(title)}</h2>
+      <p>${esc(text)}</p>
+      <p><span class="score">${run.score}</span> points. Best on this device ${b}.${won && links.length ? ` ${links.length} ${links.length > 1 ? 'towns' : 'town'} still in touch: ${links.length * E.RULES.linked} points.` : ''}</p>
+      ${won && heir ? `<h3>Who follows Tyre?</h3><p>${esc(P.heir.replace('{town}', heir.name))} ${esc(heir.site === 'carthage' ? P.real.carthage : P.real.other)}</p>` : ''}
       <ul class="journey">${journey}</ul>
       ${run.lessons.length ? `<h3>Lessons learned</h3><ul>${run.lessons.map(l => `<li><b>${esc(l.name)}</b>. ${esc(l.note)}</li>`).join('')}</ul>` : ''}
       <p>${run.standing > 1 ? 'You did well. A bolder mission is waiting.' : 'Sail again with what you have learned.'}</p>
-      <div class="row">${btn('Sail again', 'again')}${btn('Start fresh', 'new', '')}</div>`;
+      <div class="row">${btn('Sail again', 'again')}${btn('Choose another journey', 'home', '')}</div>`;
   }
 
   // --- render and input ----------------------------------------------------------
@@ -543,8 +592,9 @@
   function begin(run) { state = { run, card: null, told: null }; Object.assign(ui, { start: false, sel: null, screen: '', mapKey: '' }); }
 
   const DO = {
-    new() { begin(E.newRun(seed())); },
-    again() { begin(E.newRun(seed(), { standing: state.run.standing, lessons: state.run.lessons })); },
+    new(path) { begin(E.newRun(seed(), { path })); },
+    home() { ui.start = true; },
+    again() { begin(E.newRun(seed(), { path: state.run.path,  standing: state.run.standing, lessons: state.run.lessons })); },
     continue() { ui.start = false; },
     mission(id) { apply(E.chooseMission(state.run, id)); },
     pin(id) { ui.sel = id; },

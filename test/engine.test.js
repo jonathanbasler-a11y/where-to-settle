@@ -1,7 +1,8 @@
 const test = require('node:test'), assert = require('node:assert/strict');
 const E = require('../src/engine.js');
-for (const a of ['gadir', 'london', 'cape']) require(`../src/ages/${a}.js`);
+require('../src/ages');
 const START = (site = 'onoba', mission = 'post', seed = 7, opts) => E.chooseSite(E.chooseMission(E.newRun(seed, opts), mission), site);
+const chapters = fn => { for (const path in PATHS) PATHS[path].chapters.forEach((c, age) => fn(path, age, E.chapter(path, age))); };
 const quiet = (r, over = {}) => ({ ...r, dilemma: null, queue: Array.from({ length: 40 }, () => ({ id: 'raid', power: 1 })), food: 9, water: 9, ...over });
 const fallen = r => E.endTurn(quiet(r, { patience: 1, stability: 0 }));
 
@@ -76,7 +77,7 @@ test('a dilemma stops the turn until it is decided', () => {
   assert.equal(E.endTurn(r), r); assert.equal(E.put(r, 'water'), r);
   assert.equal(E.canDecide(r, 'a'), false); assert.equal(E.decide(r, 'a'), r);
   const d = E.decide(r, 'b'); assert.equal(d.dilemma, null); assert.equal(d.neighbours, r.neighbours - 2);
-  AGES.forEach((a, age) => { for (const x of a.dilemmas) assert.ok(['a', 'b'].some(k => E.canDecide({ ...r, age, dilemma: x.id, food: 0, water: 0, goods: 0 }, k)), x.id + ' can leave the player stuck'); });
+  chapters((path, age, a) => { for (const x of a.dilemmas) assert.ok(['a', 'b'].some(k => E.canDecide({ ...r, path, age, dilemma: x.id, food: 0, water: 0, goods: 0 }, k)), x.id + ' can leave the player stuck'); });
 });
 
 test('stability settles the town, and doing well opens bolder missions', () => {
@@ -111,15 +112,15 @@ test('two scouting trips, kept through a retry', () => {
   assert.equal(E.trips(E.onFall(fallen(E.chooseSite(r, 'spal')), 'retry')), 0);
 });
 
-const every = fn => AGES.forEach((a, age) => a.sites.forEach(s => a.missions.forEach(m => fn(E.chooseSite({ ...E.newRun(s.id.length * 31 + m.tier), age, phase: 'choose', mission: m.id }, s.id), a, s, m))));
+const every = fn => chapters((path, age, a) => a.sites.forEach(s => a.missions.forEach(m => fn(E.chooseSite({ ...E.newRun(s.id.length * 31 + m.tier, { path }), age, phase: 'choose', mission: m.id }, s.id), a, s, m))));
 
 test('no threat is ever stronger than the town can reach', () => every((r, a, s, m) => {
   for (let seed = 0; seed < 12; seed++) {
-    let q = E.chooseSite({ ...E.newRun(seed * 99 + 5), age: r.age, phase: 'choose', mission: m.id }, s.id);
+    let q = E.chooseSite({ ...E.newRun(seed * 99 + 5, { path: r.path }), age: r.age, phase: 'choose', mission: m.id }, s.id);
     for (let t = 1; t <= 14 && q.phase === 'turn'; t++) {
       for (const f of [...E.forecast(q), E.omen(q)]) {
         if (!f || f.boon) continue;
-        const most = ['guard', 'shelter'].includes(f.tests) ? E.reach(q, f.tests) : f.tests === 'neighbours' ? 10 : E.RULES.cap;
+        const most = ['guard', 'shelter'].includes(f.tests) ? E.reach(q, f.tests) : f.tests === 'neighbours' ? 10 : f.tests === 'goods' ? 8 : E.RULES.cap;
         assert.ok(f.power <= most, `${s.id}, ${m.id}, turn ${t}: ${f.name} needs ${f.power} ${f.tests}, the town can reach ${most}`);
       }
       q = E.endTurn({ ...q, dilemma: null, food: 9, water: 9, families: 5, patience: 9, stability: 1 });
@@ -128,7 +129,7 @@ test('no threat is ever stronger than the town can reach', () => every((r, a, s,
 }));
 
 test('every threat has something that helps', () => every((r, a, s) => {
-  for (const k in s.threats) { const t = a.threats[k]; if (!t.boon) assert.ok(E.helps({ ...r, neighbours: 6 }, t.tests).length >= 2, `${s.id}: nothing helps against ${t.name}`); }
+  for (const k of [...Object.keys(s.threats), ...(a.fixed || []).map(f => f.id)]) { const t = a.threats[k]; if (!t.boon) assert.ok(E.helps({ ...r, neighbours: 6 }, t.tests).length >= (t.tests === 'goods' ? 1 : 2), `${s.id}: nothing helps against ${t.name}`); }
 }));
 
 test('great events are seen coming', () => {
@@ -138,4 +139,53 @@ test('great events are seen coming', () => {
   for (let i = 1; i < 7; i++) r = E.endTurn({ ...r, dilemma: null, food: 9, water: 9, families: 5, patience: 9, stability: 1 });
   assert.equal(E.forecast(r)[0].id, 'boudica');
   assert.equal(E.omen({ ...E.chooseSite({ ...E.newRun(2), age: 1, phase: 'choose', mission: 'market' }, 'rutupiae'), turn: 4 }), null);
+});
+
+// --- the campaign ---------------------------------------------------------------------
+const PHO = (site = 'kition', seed = 3, over = {}) => E.chooseSite({ ...E.chooseMission(E.newRun(seed, { path: 'phoenicia' }), 'copper'), ...over }, site);
+const won = r => E.endTurn(quiet(r, { stability: 60 }));
+const sail = (r, mission, site) => { r = E.finishAge(r); return E.chooseSite({ ...r, phase: 'choose', mission }, site); };
+const until = (r, turn) => { while (r.turn < turn) r = E.endTurn(quiet(r, { stability: 1, patience: 8, families: 5, goods: 4, turn: r.turn, queue: r.queue.map(q => ({ id: 'raid', power: 1 })) })); return r; };
+
+test('older saves without a path still play the three ages', () => {
+  const { path, net, call, ...old } = START(); assert.equal(E.ageOf(old).id, 'gadir'); assert.equal(E.endTurn(quiet(old)).phase, 'turn');
+  assert.equal(E.chapter('ages', 0), AGES[0], 'the ages are not touched by the campaign'); assert.ok(!AGES[0].threats.tribute);
+});
+
+test('a settled town joins the network and its gift helps every later town', () => {
+  const r = won(PHO('kition')); assert.equal(r.phase, 'reveal'); assert.deepEqual(r.net.map(t => t.site), ['kition']);
+  const c = sail(r, 'harbour', 'carthage'); assert.equal(E.ageOf(c).id, 'africa'); assert.equal(E.ageOf(c).goal, 28);
+  const with1 = E.endTurn(quiet(c)), without = E.endTurn(quiet({ ...c, net: [] }));
+  assert.equal(with1.goods - without.goods, 1, 'copper from Kition');
+  const s = sail(won(PHO('salamis')), 'harbour', 'carthage'); assert.equal(E.spots(s).find(p => p.kind === 'ship').gives.patience, 4, 'skilled crews');
+  let out = E.onFall(fallen(PHO()), 'retry'); out = E.onFall(fallen(E.chooseSite(E.chooseMission(out, 'landing'), 'amathus')), 'move');
+  assert.equal(out.net.length, 0, 'a lost town sends nothing'); assert.equal(E.ageOf(E.finishAge(out)).id, 'africa', 'and the voyage goes on');
+});
+
+test('tribute is announced, paid in goods, and wins patience', () => {
+  const r = PHO(); assert.equal(E.omen({ ...r, turn: 3 }).id, 'tribute'); assert.equal(E.omen({ ...r, turn: 3 }).power, 3);
+  const at = goods => E.endTurn(quiet(r, { turn: 7, goods, patience: 6, families: 4, queue: [...Array(6).fill({ id: 'raid', power: 1 }), { id: 'tribute', power: 3 }, { id: 'raid', power: 1 }] }));
+  assert.equal(at(4).goods, 1); assert.equal(at(4).patience, 8); assert.equal(at(4).report.outcome, 'held');
+  assert.equal(at(0).goods, 0); assert.equal(at(0).patience, 1); assert.equal(at(0).families, 4, 'nobody is hurt');
+  chapters((path, age, a) => { if (path === 'phoenicia') assert.ok(a.fixed.some(f => f.id === 'tribute')); });
+});
+
+test('an older town calls for help, and can be cut off', () => {
+  const r = until(sail(won(PHO('kition')), 'harbour', 'carthage'), 6), d = E.dilemmaOf(r);
+  assert.equal(r.dilemma, 'call'); assert.match(d.title + d.text, /Kition/); assert.ok(!/[{}]/.test(d.title + d.text));
+  assert.equal(E.canDecide({ ...r, goods: 2 }, 'a'), false); assert.equal(E.canDecide({ ...r, families: 3 }, 'b'), false); assert.ok(E.canDecide({ ...r, goods: 0, families: 2 }, 'c'));
+  const a = E.decide(r, 'a'); assert.equal(a.goods, r.goods - 3); assert.ok(a.net[0].linked); assert.equal(a.dilemma, null);
+  const b = E.decide(r, 'b'); assert.equal(b.families, r.families - 1);
+  const c = E.decide(r, 'c'); assert.equal(c.net[0].linked, false); assert.ok(r.net[0].linked, 'the old run is unchanged');
+  assert.equal(E.endTurn(quiet(a, { goods: 0 })).goods - E.endTurn(quiet(c, { goods: 0 })).goods, 1, 'its gift is gone');
+  assert.notEqual(until(PHO(), 6).dilemma, 'call', 'no older town, no call');
+});
+
+test('the ending depends on the towns still in touch', () => {
+  let r = PHO('kition'); const plan = [['harbour', 'carthage'], ['narrows', 'motya'], ['post', 'gadir']];
+  for (const [m, s] of plan) r = sail(won(r), m, s);
+  r = won(r); r = { ...r, picks: 0 }; const end = E.finishAge(r);
+  assert.equal(end.phase, 'over'); assert.equal(end.ending, 'won'); assert.equal(end.score - r.score, 4 * E.RULES.linked); assert.equal(E.ending(end).title, 'Your sea'); assert.ok(E.heir(end).name);
+  const split = E.finishAge({ ...r, net: r.net.map((t, i) => ({ ...t, linked: i > 2 })) }); assert.equal(E.links(split).length, 1); assert.equal(E.ending(split).title, 'Scattered towns'); assert.equal(E.heir(split).site, 'gadir');
+  assert.equal(E.heir({ ...end, net: [] }), null);
 });

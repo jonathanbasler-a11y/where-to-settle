@@ -150,6 +150,11 @@ details li { margin-bottom: 4px; }
 .beats li { display: flex; gap: 10px; }
 .beats .icon { width: 28px; height: 28px; margin-top: 2px; }
 .beats b { display: block; }
+.roads path { fill: none; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.mark.cut { background: #8d98a3; }
+.gift { border-left: 4px solid var(--murex); padding-left: 10px; }
+.gifts ul { margin: 4px 0 0; padding-left: 18px; }
+.gifts h3 { margin: 0; }
 .when { font: 800 18px/1 var(--title); color: var(--murex); }
 .mark.goal { width: 16px; height: 16px; margin: -8px; background: var(--murex); border: 3px solid #fff; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -167,6 +172,7 @@ details li { margin-bottom: 4px; }
 
 .result h2 { color: var(--ink); }
 .tag { align-self: flex-start; border-radius: 8px; color: #fff; padding: 3px 12px; font-weight: 700; background: var(--held); }
+.tag.call { background: var(--murex); }
 .tag.grazed { background: #94600f; }
 .tag.hit { background: var(--hit); }
 .up { color: #1f6453; } .down { color: var(--hit); }

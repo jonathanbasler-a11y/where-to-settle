@@ -12,15 +12,27 @@
     arrivals: [8, 17], // a new family joins when stability first reaches these
     send: 2, thanks: 3, // goods per shipment, patience gained
     grow: 2,           // threats get 1 stronger every so many turns
+    linked: 30,        // points at the end for every town still in your network
   };
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-  const LIMIT = { neighbours: 8, food: 9, water: 9 };
+  const LIMIT = { neighbours: 8, food: 9, water: 9, goods: 8 };
 
-  const ages = () => root.AGES || [];
-  const ageOf = r => ages()[r.age];
+  // A run follows a path (src/paths.js). Its chapters are age files, some with parts replaced.
+  const pathOf = r => root.PATHS[r.path || 'ages'];
+  const made = new Map();
+  function chapter(path, i) {
+    const p = root.PATHS[path], c = p && p.chapters[i], a = c && root.AGES.find(x => x.id === c.age);
+    if (!a || !p.linked) return a;
+    const key = path + i;
+    if (!made.has(key)) made.set(key, { ...a, ...c, missions: a.missions.map(m => ({ ...m, patience: m.patience + (c.patience || 0) })), threats: { ...a.threats, ...p.threats }, fixed: [...(a.fixed || []), ...(c.fixed || [])] });
+    return made.get(key);
+  }
+  const ageOf = r => chapter(r.path || 'ages', r.age);
+  /** The next chapter, or undefined after the last. */
+  const ahead = r => chapter(r.path || 'ages', r.age + 1);
   const siteOf = r => r.site && ageOf(r).sites.find(s => s.id === r.site);
   const missionOf = r => ageOf(r).missions.find(m => m.id === r.mission);
-  const copy = r => ({ ...r, works: [...r.works], place: { ...r.place }, plan: [...r.plan], seen: [...r.seen], lessons: [...r.lessons], history: [...r.history], fell: [...r.fell], scouted: [...r.scouted] });
+  const copy = r => ({ ...r, works: [...r.works], place: { ...r.place }, plan: [...r.plan], seen: [...r.seen], lessons: [...r.lessons], history: [...r.history], fell: [...r.fell], scouted: [...r.scouted], net: (r.net || []).map(t => ({ ...t })) });
 
   function rand(r) { // mulberry32, state lives in the run
     r.rng = (r.rng + 0x6D2B79F5) | 0;
@@ -29,12 +41,13 @@
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   }
 
-  // --- effects: works and lessons share one shape --------------------------
+  // --- effects: works, lessons and the gifts of linked towns share one shape --------------------------
   function total(r, key, sub) {
     let n = 0;
     const add = g => { const v = sub ? g[key] && g[key][sub] : g[key]; if (v) n += v; };
     for (const id of r.works) add(ageOf(r).works.find(w => w.id === id).gives);
     for (const l of r.lessons) add(l.gives);
+    for (const t of r.net || []) if (t.linked && t.gift) add(t.gift.gives);
     return n;
   }
 
@@ -53,7 +66,7 @@
     return siteOf(r).spots.filter(s => !camp(r) || ['water', 'field', 'fish', 'watch'].includes(s.kind)).map(s => {
       const room = s.room + total(r, 'room', s.kind), here = r.place[s.id] || 0;
       const gives = { ...s.gives };
-      if (s.kind === 'ship') gives.patience = missionOf(r).thanks + total(r, 'yield', 'patience');
+      if (s.kind === 'ship') gives.patience = missionOf(r).thanks - (siteOf(r).far || 0) + total(r, 'yield', 'patience');
       for (const k in gives) if (k !== 'patience') gives[k] += total(r, 'yield', s.kind);
       return { ...s, room, here, gives, open: can(r, s.id) };
     });
@@ -132,9 +145,14 @@
   /** No threat may ask for more than the town can reach, with one to spare. */
   const limit = (r, test) => LIMIT[test] || reach(r, test) - 1;
   const fixedFor = r => camp(r) ? [] : (ageOf(r).fixed || []).filter(f => !f.sites || f.sites.includes(r.site));
+  /** An event is as strong as its threat, unless the chapter sets a number of its own. */
+  function eventPower(r, f) {
+    const th = ageOf(r).threats[f.id];
+    return clamp(f.power ? f.power + missionOf(r).threat : th.power + edge(r), 1, limit(r, th.tests));
+  }
   function nextThreat(r, t) {
     const event = fixedFor(r).find(f => f.turn === t);
-    if (event) { const th = ageOf(r).threats[event.id]; return { id: event.id, power: clamp(th.power + edge(r), 1, limit(r, th.tests)) }; }
+    if (event) return { id: event.id, power: eventPower(r, event) };
     const a = ageOf(r), s = siteOf(r), last = r.queue.length ? r.queue[r.queue.length - 1].id : null;
     const pool = Object.entries(s.threats).filter(([k]) => k !== last && (t > 1 || a.threats[k].boon));
     let n = rand(r) * pool.reduce((m, p) => m + p[1], 0), id;
@@ -159,7 +177,7 @@
     const f = fixedFor(r).find(x => x.turn - r.turn >= lead(r) && x.turn - r.turn <= 4);
     if (!f) return null;
     const th = ageOf(r).threats[f.id];
-    return { ...th, id: f.id, turnsAway: f.turn - r.turn, power: clamp(th.power + edge(r), 1, limit(r, th.tests)) };
+    return { ...th, id: f.id, turnsAway: f.turn - r.turn, power: eventPower(r, f) };
   }
   /** What raises the value a threat is measured against: [{name, add, cost?, id}]. */
   function helps(r, test) {
@@ -202,7 +220,7 @@
       rep.resist = th.tests in st ? st[th.tests] : r[th.tests];
       const short = q.power - rep.resist;
       rep.short = Math.max(0, short);
-      if (short <= 0) { rep.outcome = 'held'; if (th.uses) gain(r, neg(th.uses)); steady(1, 'Threat held'); }
+      if (short <= 0) { rep.outcome = 'held'; if (th.uses) gain(r, neg(th.uses)); if (th.pays) gain(r, { goods: -q.power, ...th.pays }); steady(1, th.pays ? 'Tribute paid' : 'Threat held'); }
       else {
         rep.outcome = short === 1 ? 'grazed' : 'hit';
         const hit = { ...th.hit };
@@ -250,24 +268,47 @@
 
   function startTurn(r) {
     fill(r);
+    if (!camp(r) && pathOf(r).call === r.turn && callFor(r)) return r;
     if (!camp(r) && RULES.dilemmas.includes(r.turn)) {
       const a = ageOf(r), pool = a.dilemmas.filter(d => !r.seen.includes(d.id) && (!d.sites || d.sites.includes(r.site)));
       if (pool.length) { r.dilemma = pool[Math.floor(rand(r) * pool.length)].id; r.seen.push(r.dilemma); }
     }
     return r;
   }
-  const dilemmaOf = r => r.dilemma ? ageOf(r).dilemmas.find(d => d.id === r.dilemma) : null;
-  /** Can this answer ('a' or 'b') be paid for? */
+  /** An older town that helps you asks for help: the one that has asked least. */
+  function callFor(r) {
+    const open = r.net.filter(t => t.linked && t.gift), least = Math.min(...open.map(t => t.asked)), list = open.filter(t => t.asked === least);
+    if (!list.length) return false;
+    const t = list[Math.floor(rand(r) * list.length)];
+    r.dilemma = 'call';
+    r.call = { site: t.site, text: Math.floor(rand(r) * 2) };
+    t.asked++;
+    return true;
+  }
+  const townOf = t => { const s = root.AGES.find(a => a.id === t.age).sites.find(x => x.id === t.site); return { ...t, hard: s.hard, today: s.today }; };
+  /** The open question. A call for help has a third answer, 'c', which cuts the town off. */
+  function dilemmaOf(r) {
+    if (!r.dilemma) return null;
+    if (r.dilemma !== 'call') return ageOf(r).dilemmas.find(d => d.id === r.dilemma);
+    const t = r.net.find(x => x.site === r.call.site), c = root.AGES.find(a => a.id === t.age).calls[r.call.text], say = s => s.split('{town}').join(t.name);
+    return {
+      id: 'call', title: say(c.title), text: say(c.text), fact: c.fact, town: t,
+      a: { label: 'Send supplies', gives: { goods: -3, stability: 1 } }, b: { label: 'Send a family', gives: { families: -1, stability: 1 } }, c: { label: 'They must manage alone', gives: {} },
+    };
+  }
+  /** Can this answer ('a', 'b', or 'c' for a call) be paid for? */
   function canDecide(r, which) {
     const d = dilemmaOf(r);
-    if (!d) return false;
+    if (!d || !d[which]) return false;
+    if (d.town && which === 'b') return r.families > 3;
     return Object.entries(d[which].gives).every(([k, v]) => v >= 0 || !['food', 'water', 'goods'].includes(k) || r[k] >= -v);
   }
   function decide(r0, which) {
     if (!canDecide(r0, which)) return r0;
     const r = copy(r0), g = dilemmaOf(r)[which].gives;
+    if (which === 'c') r.net.find(t => t.site === r.call.site).linked = false;
     gain(r, g);
-    r.dilemma = null;
+    r.dilemma = null; r.call = null;
     if (r.families < 2) return fall(r, 'empty');
     if (!camp(r) && r.patience <= 0) return fall(r, 'recalled');
     if (!camp(r) && r.stability >= goalOf(r)) return settle(r);
@@ -300,6 +341,10 @@
     r.history.push({ age: ageOf(r).id, site: r.site, mission: m.id, result: r.result, families: r.families, turns: r.turn, score: pts, retried: r.retryUsed });
     r.score += pts;
     r.picks = ['thriving', 'steady'].includes(r.result) ? m.reward : 0;
+    if (pathOf(r).linked && r.result !== 'moved') {
+      const s = siteOf(r);
+      r.net.push({ age: ageOf(r).id, site: s.id, name: s.name, result: r.result, gift: r.result !== 'rebuilt' && s.gift || null, linked: true, asked: 0 });
+    }
     r.phase = 'reveal';
     return r;
   }
@@ -311,10 +356,10 @@
   }
 
   // --- running through the ages --------------------------------------------------------
-  /** opts: {lessons, standing} from an earlier journey. */
+  /** opts: {path} and, from an earlier journey, {lessons, standing}. */
   function newRun(seed, opts) {
     return {
-      v: 2, seed: seed | 0, rng: seed | 0, age: 0, standing: (opts && opts.standing) || 1, phase: 'mission', mission: null, mode: 'town', site: null,
+      v: 2, path: (opts && opts.path) || 'ages', net: [], call: null, seed: seed | 0, rng: seed | 0, age: 0, standing: (opts && opts.standing) || 1, phase: 'mission', mission: null, mode: 'town', site: null,
       families: START, food: 0, water: 0, goods: 0, neighbours: 0, stability: 0, patience: 0, lostFamilies: 0, arrivals: 0,
       place: {}, plan: [], works: [], queue: [], seen: [], dilemma: null, turn: 1, scouted: [], retryUsed: false, fell: [], how: null,
       lessons: (opts && opts.lessons) || [], history: [], carry: { families: START, goods: 2 }, score: 0, picks: 0, report: null, result: null, ending: null,
@@ -383,12 +428,22 @@
   function finishAge(r0) {
     if (r0.phase !== 'reveal') return r0;
     const r = copy(r0);
-    if (r.age >= ages().length - 1) return over(r, 'won');
+    if (!ahead(r)) { r.score += links(r).length * RULES.linked; return over(r, 'won'); }
     r.carry = { thriving: { families: 5, goods: 3 }, steady: { families: 4, goods: 2 }, rebuilt: { families: 4, goods: 1 }, moved: { families: 3, goods: 0 } }[r.result];
     return Object.assign(r, { age: r.age + 1, phase: 'mission', mission: null, site: null, mode: 'town', retryUsed: false, fell: [], scouted: [], works: [], seen: [], picks: 0, result: null, report: null });
   }
 
+  // --- the network of a linked path ------------------------------------------------------
+  const links = r => (r.net || []).filter(t => t.linked).map(townOf);
+  /** The town the others turn to when the home city grows weak: how well it did, how hard it was, how central it lies. */
+  function heir(r) {
+    const worth = t => ({ thriving: 6, steady: 3, rebuilt: 0 }[t.result] + t.hard * 2 + (t.age === 'africa' ? 1 : 0));
+    return links(r).sort((a, b) => worth(b) - worth(a))[0] || null;
+  }
+  const ending = r => (pathOf(r).endings || []).find(e => links(r).length >= e.least) || null;
+
   const api = {
+    pathOf, chapter, ahead, links, heir, ending,
     RULES, TRIPS, CAMP_TURNS, newRun, offers, chooseMission, trips, known, scout, likely, chooseSite,
     view, spots, works, can, put, take, forecast, omen, helps, reach, outlook, dilemmaOf, canDecide, decide,
     endTurn: r => r.phase === 'turn' && !r.dilemma ? endRaw(copy(r)) : r,
